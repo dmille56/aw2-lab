@@ -272,6 +272,17 @@ game host, including filesystem/process isolation, restricted network relays,
 and credential handling. Track this deferred investigation in
 [MILESTONE-4.org](MILESTONE-4.org); the current launcher does not provide OS-level isolation.
 
+### Versus follow-up
+
+- [ ] Add AI model tournaments for 4, 8, or 16 Pi models. Play a single round
+  robin within each group, then seeded playoffs with two games per series and
+  swapped sides. Use group-stage seeding to resolve tied playoff series. The
+  final decides first and second place, and a bronze match decides third.
+  Rank every entrant by per-tournament Elo, starting at 1500 and using verified
+  AW2 wins, losses, and draws. Launch and follow tournaments from the CLI, with
+  live games available in the existing read-only viewer. Save completed results
+  so an interrupted tournament can resume at the first unfinished game.
+
 ## Validation and research uncertainties
 
 | Area | Scenarios |
