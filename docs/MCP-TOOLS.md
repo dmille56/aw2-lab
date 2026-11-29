@@ -68,6 +68,13 @@ replies keep the command ID, status, resulting revision if known, and any
 error. Actions still use their usual typed arguments, including `{x, y}` path
 steps.
 
+When a ready Infantry or Mech is already capturing a property,
+`capture_in_progress` lists its unit ID, tile, and points earned toward
+the 20-point capture. `finishes_this_turn` predicts an in-place
+`move_capture` with an empty path. The flag is omitted when the result
+is uncertain under the observed rules. Moving away loses that unit's
+capture progress.
+
 `wait_for_command` defaults to 30 seconds and permits 0 < timeout_seconds <= 60.
 It uses authorized match events, reserving the last 10% of its
 budget for an authorized final status read. Return shape is

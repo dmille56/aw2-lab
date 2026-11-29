@@ -8,7 +8,12 @@ from pydantic import BaseModel
 from aw2_lab.api_contract import StateResponse
 from aw2_lab.aw2_rules_data import TERRAIN_NAMES
 from aw2_lab.aw2_unit_profiles import UNIT_PROFILES, movement_cost, observed_rule_context
-from aw2_lab.capture_rules import CAPTURABLE_TERRAINS, CAPTURE_UNIT_TYPES
+from aw2_lab.capture_rules import (
+    CAPTURABLE_TERRAINS,
+    CAPTURE_POINTS_REQUIRED,
+    CAPTURE_UNIT_TYPES,
+    capture_finishes,
+)
 from aw2_lab.match_contract import ContractModel, Coordinate, MatchLifecycle, PlayerSlot, Revision
 from aw2_lab.match_observation import ActionReadiness, IdentityStatus, has_unsettled_map_cursor
 from aw2_lab.production_rules import PRODUCTION_BY_TERRAIN
@@ -67,6 +72,13 @@ class FacilityGroup(BaseModel):
     affordable_units: tuple[PurchaseRow, ...]
 
 
+class CaptureProgress(BaseModel):
+    unit_id: str
+    tile: TilePair
+    points_captured: int
+    finishes_this_turn: bool | None = None
+
+
 class CompactTurnBrief(ContractModel):
     format: Literal["compact"] = "compact"
     player_slot: PlayerSlot
@@ -81,9 +93,64 @@ class CompactTurnBrief(ContractModel):
     empty_facilities: tuple[FacilityGroup, ...]
     movement_unit_id: str | None = None
     reachable_tiles: tuple[MovementRow, ...] | None = None
+    capture_in_progress: tuple[CaptureProgress, ...] | None = None
 
 
-def compact_turn_brief(brief: TurnBrief) -> CompactTurnBrief:
+def _capture_progress(state: StateResponse, brief: TurnBrief) -> tuple[CaptureProgress, ...]:
+    observation = state.observation
+    if (
+        not brief.turn_ready
+        or not state.settled
+        or state.summary.revision != brief.revision
+        or observation is None
+    ):
+        return ()
+    battle = observation.game_state.battle.value
+    slot = int(brief.player_slot.value[-1])
+    if battle is None or battle.active_player_slot != slot:
+        return ()
+    player = next((player for player in battle.players if player.slot == slot), None)
+    if player is None:
+        return ()
+    allied_slots = {ally.slot for ally in battle.players if ally.team_id == player.team_id}
+    properties = {
+        (prop.x, prop.y): prop.terrain_class
+        for prop in battle.properties
+        if prop.terrain_class in CAPTURABLE_TERRAINS and prop.owner_slot not in allied_slots
+    }
+    context = observed_rule_context(battle, slot)
+    ready_by_tile = {(unit.tile.x, unit.tile.y): unit for unit in brief.ready_units}
+    entries = []
+    for unit in battle.units:
+        if (
+            unit.army_slot != slot
+            or unit.used_this_turn
+            or unit.embarked
+            or unit.unit_type not in CAPTURE_UNIT_TYPES
+            or not 0 < unit.capture_points < CAPTURE_POINTS_REQUIRED
+        ):
+            continue
+        tile = unit.x, unit.y
+        ready = ready_by_tile.get(tile)
+        terrain = properties.get(tile)
+        if ready is not None and terrain is not None:
+            entries.append(
+                CaptureProgress(
+                    unit_id=ready.unit_id,
+                    tile=tile,
+                    points_captured=unit.capture_points,
+                    finishes_this_turn=capture_finishes(
+                        points=unit.capture_points,
+                        hp=ready.hp,
+                        terrain_class=terrain,
+                        context=context,
+                    ),
+                )
+            )
+    return tuple(entries)
+
+
+def compact_turn_brief(brief: TurnBrief, *, state: StateResponse | None = None) -> CompactTurnBrief:
     def tile_pair(tile: Coordinate) -> TilePair:
         return tile.x, tile.y
 
@@ -110,6 +177,9 @@ def compact_turn_brief(brief: TurnBrief) -> CompactTurnBrief:
             for (facility, menu), tiles in facilities.items()
         ),
         movement_unit_id=brief.movement_unit_id,
+        capture_in_progress=(_capture_progress(state, brief) or None)
+        if state is not None
+        else None,
         reachable_tiles=(
             None
             if brief.reachable_tiles is None

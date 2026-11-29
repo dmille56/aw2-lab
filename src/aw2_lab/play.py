@@ -12,7 +12,7 @@ import shutil
 import signal
 import socket
 import webbrowser
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from html.parser import HTMLParser
@@ -40,7 +40,7 @@ from aw2_lab.local_launch import LocalLaunch
 from aw2_lab.map_catalog import MAPS_BY_ID
 from aw2_lab.match_contract import CO_ID_VALUES, CommandStatus, MatchLifecycle, PlayerSlot
 from aw2_lab.sdk import AsyncAW2Client, SDKError, WaitTimeout
-from aw2_lab.turn_brief import BriefFormat, build_turn_brief, compact_turn_brief
+from aw2_lab.turn_brief import BriefFormat, TurnBrief, build_turn_brief, compact_turn_brief
 
 
 class PlayError(RuntimeError):
@@ -354,6 +354,7 @@ async def ai_player(
     attempts: int = 3,
     log_mode: LogMode | None = None,
     mcp_profile: BriefFormat = "standard",
+    render_initial_brief: Callable[[StateResponse, TurnBrief], str] | None = None,
 ) -> None:
     if attempts < 1:
         raise ValueError("AI turn attempts must be at least 1")
@@ -416,12 +417,15 @@ async def ai_player(
                     else:
                         instruction = UNCOMMITTED_TURN_INSTRUCTION
                     brief = build_turn_brief(state, slot)
-                    brief_json = (
-                        compact_turn_brief(brief).model_dump_json(exclude_none=True)
-                        if mcp_profile == "compact"
-                        else brief.model_dump_json()
-                    )
-                    instruction = f"{instruction}\nCurrent turn brief: {brief_json}"
+                    if attempt == 1 and render_initial_brief is not None:
+                        rendered = render_initial_brief(state, brief)
+                    elif mcp_profile == "compact":
+                        rendered = compact_turn_brief(brief, state=state).model_dump_json(
+                            exclude_none=True
+                        )
+                    else:
+                        rendered = brief.model_dump_json()
+                    instruction = f"{instruction}\nCurrent turn brief: {rendered}"
                     print(
                         f"AI {slot.value}: playing turn {budget.started} "
                         f"(attempt {attempt}/{attempts}, private log: {log})",

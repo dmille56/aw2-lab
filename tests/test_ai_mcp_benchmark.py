@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 from secrets import token_urlsafe
 from time import perf_counter
@@ -28,11 +29,6 @@ from aw2_lab.match_contract import (
 from aw2_lab.play import PlayError, TurnBudget, ai_player
 from aw2_lab.sdk import AsyncAW2Client
 
-pytestmark = pytest.mark.skipif(
-    os.environ.get("AW2_RUN_AI_MCP_BENCHMARK") != "1",
-    reason="opt in to eight paid Pi model turns and provide a supported ROM",
-)
-
 MODEL = "openai/gpt-6-luna"
 SLOT = PlayerSlot.SLOT_1
 CAPTURE_TILE = (5, 4)
@@ -47,7 +43,15 @@ async def restore(admin, match_id, checkpoint_id):
     return await admin.state(match_id)
 
 
-async def prepare_midgame(red, blue, admin, match_id):
+async def save_checkpoint(admin, match_id):
+    state = await admin.state(match_id)
+    saved = await admin.create_checkpoint(match_id, state.summary.revision)
+    result = await admin.wait_for_command(match_id, saved.command_id, timeout=60)
+    assert result.status is CommandStatus.COMPLETED and result.checkpoint_id
+    return result.checkpoint_id
+
+
+async def prepare_midgame(red, blue, admin, match_id, *, save_day_three=False):
     async def act(player, action):
         return await sdk_action(player, match_id, action)
 
@@ -73,6 +77,7 @@ async def prepare_midgame(red, blue, admin, match_id):
         ),
     )
     await act(blue, EndTurnAction())
+    day_three = await save_checkpoint(admin, match_id) if save_day_three else None
     await act(red, MoveCaptureAction(unit_id=infantry, path=coords([(5, 5), CAPTURE_TILE])))
     await act(
         red,
@@ -86,11 +91,7 @@ async def prepare_midgame(red, blue, admin, match_id):
         ),
     )
     await act(blue, EndTurnAction())
-    state = await red.state(match_id)
-    saved = await admin.create_checkpoint(match_id, state.summary.revision)
-    result = await admin.wait_for_command(match_id, saved.command_id, timeout=60)
-    assert result.status is CommandStatus.COMPLETED
-    assert result.checkpoint_id
+    day_four = await save_checkpoint(admin, match_id)
     await act(red, MoveCaptureAction(unit_id=infantry, path=()))
     await act(
         red,
@@ -100,7 +101,7 @@ async def prepare_midgame(red, blue, admin, match_id):
             target=Coordinate(x=8, y=5),
         ),
     )
-    return result.checkpoint_id
+    return day_three, day_four
 
 
 def battle_at(state):
@@ -110,6 +111,21 @@ def battle_at(state):
     return battle
 
 
+def capture_score(battle):
+    if any((prop.x, prop.y, prop.owner_slot) == (*CAPTURE_TILE, 1) for prop in battle.properties):
+        return 20
+    return max(
+        (
+            unit.capture_points
+            for unit in battle.units
+            if unit.army_slot == 1
+            and (unit.x, unit.y) == CAPTURE_TILE
+            and 0 < unit.capture_points < 20
+        ),
+        default=0,
+    )
+
+
 def board_scores(scenario, before, after):
     if scenario == "opening":
         return {
@@ -117,23 +133,6 @@ def board_scores(scenario, before, after):
                 unit.army_slot == 1 and unit.unit_type in CAPTURE_UNIT_TYPES for unit in after.units
             )
         }
-    owned = any(
-        (prop.x, prop.y, prop.owner_slot) == (*CAPTURE_TILE, 1) for prop in after.properties
-    )
-    capture_progress = (
-        20
-        if owned
-        else max(
-            (
-                unit.capture_points
-                for unit in after.units
-                if unit.army_slot == 1
-                and (unit.x, unit.y) == CAPTURE_TILE
-                and 0 < unit.capture_points < 20
-            ),
-            default=0,
-        )
-    )
 
     def combat_balance(battle):
         return sum(
@@ -148,13 +147,8 @@ def board_scores(scenario, before, after):
         for unit in after.units
         if unit.army_slot == 1 and (unit.army_slot, unit.reference) not in old_slots
     )
-    initial_capture = next(
-        unit.capture_points
-        for unit in before.units
-        if unit.army_slot == 1 and (unit.x, unit.y) == CAPTURE_TILE
-    )
     return {
-        "capture_progress": capture_progress - initial_capture,
+        "capture_progress": capture_score(after) - capture_score(before),
         "net_combat_hp": combat_balance(after) - combat_balance(before) - purchased_health,
     }
 
@@ -164,6 +158,8 @@ async def read_metrics(log, admin, match_id):
     tool_calls = 0
     reply_bytes = []
     commands = set()
+    end_turn_calls = set()
+    end_turn_commands = set()
     failures = 0
     models = set()
     for line in log.read_bytes().splitlines():
@@ -178,6 +174,10 @@ async def read_metrics(log, admin, match_id):
                 models.add(message["model"])
         if event["type"] == "tool_execution_start":
             tool_calls += 1
+            name = event["toolName"].removeprefix("mcp__aw2__")
+            action = event.get("args", {}).get("action") or {}
+            if name == "end_turn" or (name == "play_action" and action.get("kind") == "end_turn"):
+                end_turn_calls.add(event.get("toolCallId"))
         if event["type"] == "message_end" and message.get("role") == "toolResult":
             parts = message.get("content", [])
             texts = [part["text"] for part in parts if part["type"] == "text"]
@@ -189,7 +189,10 @@ async def read_metrics(log, admin, match_id):
                 failures += bool(event.get("isError") or result.get("isError"))
             body = result.get("structuredContent", result)
             if command_id := body.get("command", body).get("command_id"):
-                commands.add(UUID(command_id))
+                identifier = UUID(command_id)
+                commands.add(identifier)
+                if event.get("toolCallId") in end_turn_calls:
+                    end_turn_commands.add(identifier)
     statuses = [await admin.command_status(match_id, identifier) for identifier in commands]
     return {
         "tool_calls": tool_calls,
@@ -197,6 +200,10 @@ async def read_metrics(log, admin, match_id):
         "rejected_actions": failures
         + sum(item.status is CommandStatus.REJECTED for item in statuses),
         "rolled_back_actions": sum(item.status is CommandStatus.ROLLED_BACK for item in statuses),
+        "voluntary_end_turn": any(
+            item.command_id in end_turn_commands and item.status is CommandStatus.COMPLETED
+            for item in statuses
+        ),
         "tokens": usage,
         "models": sorted(models),
     }
@@ -259,94 +266,114 @@ async def verify_pi_tools(root, url, token, match_id, executable):
     assert sorted(tools) == sorted(f"mcp__aw2__{tool}" for tool in COMPACT_AI_TOOLS)
 
 
-def test_benchmark_ai_mcp_profiles(tmp_path):
+@asynccontextmanager
+async def benchmark_match(root):
     rom = Path(os.environ["AW2_ROM_PATH"]).expanduser()
     pi = os.environ.get("AW2_BENCHMARK_PI_BIN", "pi")
     assert rom.is_file()
+    operator = SecretStr(token_urlsafe(32))
+    tokens = (SecretStr(token_urlsafe(32)), SecretStr(token_urlsafe(32)))
+    operator_file = root / "operator-token"
+    operator_file.touch(mode=0o600)
+    operator_file.write_text(operator.get_secret_value())
+    async with (
+        server(root, "headless", rom) as url,
+        AsyncAW2Client(url, credential=operator) as admin,
+        AsyncAW2Client(url, credential=tokens[0]) as red,
+        AsyncAW2Client(url, credential=tokens[1]) as blue,
+    ):
+        match_id = (await admin.create_match()).match_id
+        for slot, player in ((PlayerSlot.SLOT_1, red), (PlayerSlot.SLOT_2, blue)):
+            invitation = SecretStr(token_urlsafe(32))
+            await admin.invite(match_id, slot, invitation)
+            await player.join(match_id, slot, invitation, slot.value)
+        started = await admin.start(match_id, 0)
+        opening = await admin.wait_for_command(match_id, started.command_id, timeout=200)
+        assert opening.status is CommandStatus.COMPLETED and opening.checkpoint_id
+        token = tokens[0].get_secret_value()
+        await verify_pi_tools(root, url, token, match_id, pi)
+        yield admin, red, blue, opening.checkpoint_id, (match_id, url, token, pi)
 
+
+async def replay_turn(admin, host, checkpoint, run, *, profile, render_initial_brief=None):
+    match_id, url, token, pi = host
+    before = battle_at(await restore(admin, match_id, checkpoint))
+    run.mkdir(mode=0o700)
+    began = perf_counter()
+    error = None
+    try:
+        await ai_player(
+            slot=SLOT,
+            token=token,
+            match_id=match_id,
+            base_url=url,
+            run_dir=run,
+            model=MODEL,
+            executable=pi,
+            thinking="medium",
+            timeout=600,
+            budget=TurnBudget(limit=1),
+            stop=asyncio.Event(),
+            attempts=1,
+            mcp_profile=profile,
+            render_initial_brief=render_initial_brief,
+        )
+    except PlayError as caught:
+        error = str(caught).split(";")[0]
+    elapsed = round(perf_counter() - began, 2)
+    after = battle_at(await admin.state(match_id))
+    metrics = await read_metrics(run / SLOT.value / "turn-1.jsonl", admin, match_id)
+    result = {
+        "duration_seconds": elapsed,
+        "ended_turn": metrics["voluntary_end_turn"]
+        and (before.day, before.active_player_slot) != (after.day, after.active_player_slot),
+        "error": error,
+        **metrics,
+    }
+    return before, after, result
+
+
+def record_result(root, result):
+    with (root / "results.jsonl").open("a") as output:
+        output.write(json.dumps(result) + "\n")
+    print(
+        json.dumps({key: value for key, value in result.items() if key != "reply_bytes"}),
+        flush=True,
+    )
+    assert result["models"] == [MODEL.split("/", 1)[1]], (
+        "Pi did not stream the configured model. Inspect the private turn log."
+    )
+    assert sum(result["tokens"].values()) > 0, (
+        "Pi completed no paid inference. Inspect the private turn log."
+    )
+
+
+@pytest.mark.skipif(
+    os.environ.get("AW2_RUN_AI_MCP_BENCHMARK") != "1",
+    reason="opt in to eight paid Pi model turns and provide a supported ROM",
+)
+def test_benchmark_ai_mcp_profiles(tmp_path):
     async def compare():
-        operator = SecretStr(token_urlsafe(32))
-        tokens = (SecretStr(token_urlsafe(32)), SecretStr(token_urlsafe(32)))
-        operator_file = tmp_path / "operator-token"
-        operator_file.touch(mode=0o600)
-        operator_file.write_text(operator.get_secret_value())
-        async with (
-            server(tmp_path, "headless", rom) as url,
-            AsyncAW2Client(url, credential=operator) as admin,
-            AsyncAW2Client(url, credential=tokens[0]) as red,
-            AsyncAW2Client(url, credential=tokens[1]) as blue,
-        ):
-            match_id = (await admin.create_match()).match_id
-            for slot, player in ((PlayerSlot.SLOT_1, red), (PlayerSlot.SLOT_2, blue)):
-                invitation = SecretStr(token_urlsafe(32))
-                await admin.invite(match_id, slot, invitation)
-                await player.join(match_id, slot, invitation, slot.value)
-            started = await admin.start(match_id, 0)
-            opening = await admin.wait_for_command(match_id, started.command_id, timeout=200)
-            assert opening.status is CommandStatus.COMPLETED and opening.checkpoint_id
-            await verify_pi_tools(tmp_path, url, tokens[0].get_secret_value(), match_id, pi)
-            midgame = await prepare_midgame(red, blue, admin, match_id)
-            for scenario, checkpoint in (("opening", opening.checkpoint_id), ("midgame", midgame)):
+        async with benchmark_match(tmp_path) as (admin, red, blue, opening, host):
+            _, midgame = await prepare_midgame(red, blue, admin, host[0])
+            for scenario, checkpoint in (("opening", opening), ("midgame", midgame)):
                 for repeat, order in enumerate(
                     (("standard", "compact"), ("compact", "standard")), start=1
                 ):
                     for profile in order:
-                        before = battle_at(await restore(admin, match_id, checkpoint))
                         run = tmp_path / f"{scenario}-{repeat}-{profile}"
-                        run.mkdir(mode=0o700)
-                        began = perf_counter()
-                        error = None
-                        budget = TurnBudget(limit=1)
-                        try:
-                            await ai_player(
-                                slot=SLOT,
-                                token=tokens[0].get_secret_value(),
-                                match_id=match_id,
-                                base_url=url,
-                                run_dir=run,
-                                model=MODEL,
-                                executable=pi,
-                                thinking="medium",
-                                timeout=600,
-                                budget=budget,
-                                stop=asyncio.Event(),
-                                attempts=1,
-                                mcp_profile=profile,
-                            )
-                        except PlayError as caught:
-                            error = str(caught).split(";")[0]
-                        elapsed = round(perf_counter() - began, 2)
-                        after = battle_at(await admin.state(match_id))
-                        metrics = await read_metrics(
-                            run / SLOT.value / "turn-1.jsonl", admin, match_id
+                        before, after, metrics = await replay_turn(
+                            admin, host, checkpoint, run, profile=profile
                         )
-                        result = {
-                            "scenario": scenario,
-                            "repeat": repeat,
-                            "profile": profile,
-                            "duration_seconds": elapsed,
-                            "ended_turn": before.active_player_slot != after.active_player_slot,
-                            "error": error,
-                            **board_scores(scenario, before, after),
-                            **metrics,
-                        }
-                        with (tmp_path / "results.jsonl").open("a") as output:
-                            output.write(json.dumps(result) + "\n")
-                        print(
-                            json.dumps(
-                                {
-                                    key: value
-                                    for key, value in result.items()
-                                    if key != "reply_bytes"
-                                }
-                            ),
-                            flush=True,
-                        )
-                        assert metrics["models"] == [MODEL.split("/", 1)[1]], (
-                            "Pi did not stream the configured model; inspect the private turn log"
-                        )
-                        assert sum(metrics["tokens"].values()) > 0, (
-                            "Pi completed no paid inference; inspect the private turn log"
+                        record_result(
+                            tmp_path,
+                            {
+                                "scenario": scenario,
+                                "repeat": repeat,
+                                "profile": profile,
+                                **board_scores(scenario, before, after),
+                                **metrics,
+                            },
                         )
 
     asyncio.run(compare())

@@ -239,11 +239,10 @@ def register_tools(server: FastMCP, adapter: MCPAdapterRuntime | None) -> None:
         if not isinstance(principal, PlayerPrincipal):
             raise AuthorizationError(ErrorCode.PERMISSION_DENIED, "A player slot is required")
         async with client(Permission.READ, match_id) as sdk:
-            brief = build_turn_brief(
-                await sdk.state(match_id), principal.player_slot, unit_id=unit_id
-            )
+            state = await sdk.state(match_id)
+            brief = build_turn_brief(state, principal.player_slot, unit_id=unit_id)
             if format == "compact":
-                return _planning_result(compact_turn_brief(brief), compact=True)
+                return _planning_result(compact_turn_brief(brief, state=state), compact=True)
             return _planning_result(brief, compact=False)
 
     @server.tool(structured_output=False)
@@ -356,12 +355,14 @@ def register_tools(server: FastMCP, adapter: MCPAdapterRuntime | None) -> None:
                 caller, sdk, match_id, receipt.command_id, timeout_seconds
             )
             brief = None
+            brief_state = None
             if result.command.status is CommandStatus.COMPLETED:
                 state = await adapter.matches.state(principal, match_id)
                 if state.summary.revision == result.command.resulting_revision:
                     candidate = build_turn_brief(state, principal.player_slot)
                     if candidate.turn_ready or candidate.cursor_recovery_available:
                         brief = candidate
+                        brief_state = state
             command = result.command
             if format == "compact":
                 compact_result = CompactPlayActionResult(
@@ -372,7 +373,9 @@ def register_tools(server: FastMCP, adapter: MCPAdapterRuntime | None) -> None:
                         resulting_revision=command.resulting_revision,
                         error=command.error,
                     ),
-                    turn_brief=compact_turn_brief(brief) if brief is not None else None,
+                    turn_brief=(
+                        compact_turn_brief(brief, state=brief_state) if brief is not None else None
+                    ),
                 )
                 return _planning_result(compact_result, compact=True)
             return _planning_result(

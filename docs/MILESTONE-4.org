@@ -731,7 +731,7 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     outcomes in three pairs. The profile is opt-in. Full-game strength
     remains to be measured.
 
-*** TODO Find what helps the AW2 model reason better
+*** DONE Find what helps the AW2 model reason better
     Reuse the headless Bean Island benchmark with =openai/gpt-6-luna= at
     =medium= for 20 model turns. Vary only the initial turn brief. Keep
     the compact MCP tool list, gameplay prompt, tool schemas, and replies
@@ -770,6 +770,47 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
       each paired result and the decision here. Keep the public CLI and MCP
       contracts as they are. Treat a winning format as a candidate for
       playtesting on more positions.
+
+    The 20-turn replay used Pi 1.5.2 and finished with zero rejected or
+    rolled-back actions. Set =AW2_ROM_PATH= and run
+    =AW2_RUN_AI_REASONING_BENCHMARK=1 pytest -s tests/test_ai_reasoning_benchmark.py=
+    to repeat it. The benchmark writes metrics and private logs to its
+    pytest temporary directory.
+
+    The table reports the change in capture points at =(5,4)=. Ownership
+    counts as 20 total points, so completing the half-finished capture earns
+    +10 and abandoning it loses 10. Day 4 cells also report net combat HP
+    on the game's internal health scale.
+
+    | Day | Repeat | Stage 1 baseline | Stage 1 capture facts | Stage 2 compact rows | Stage 2 named JSON | Stage 2 labeled text |
+    |-----+--------+------------------+-----------------------+----------------------+--------------------+----------------------|
+    |   3 |      1 | +10              | +10                   | +10                  | +10                | +10                  |
+    |   3 |      2 | +10              | +10                   | +10                  | +10                | +10                  |
+    |   4 |      1 | −10 / +21        | +10 / +21             | +10 / +21            | 0 / +21            | +10 / +21            |
+    |   4 |      2 | +10 / +21        | +10 / +21             | +10 / +32            | +10 / +21          | +10 / +21            |
+
+    Stage 1 finished one of two Day 4 captures with the baseline and both
+    with the capture facts. The facts met the criteria for Stage 2. The
+    Day 3 control contained the same facts in both variants.
+
+    | Stage | Variant      | Median input tokens per turn | Uncached input | Cached input | Calls | Seconds |
+    |-------+--------------+------------------------------+----------------+--------------+-------+---------|
+    |     1 | Baseline     |                      69485.5 |            117 |       278362 |    40 |  188.28 |
+    |     1 | Capture      |                      55390.5 |            105 |       203857 |    33 |   152.6 |
+    |     2 | Compact rows |                        55545 |            111 |       228292 |    36 |  156.08 |
+    |     2 | Named JSON   |                        55459 |            111 |       219868 |    35 |  147.06 |
+    |     2 | Labeled text |                      59884.5 |            105 |       219584 |    34 |  151.47 |
+
+    Compact rows with the capture facts won under the board-outcome
+    criteria. Named JSON finished one Day 4 capture. Labeled text finished
+    both and dealt 42 net combat HP across Day 4 runs, compared with 53
+    for compact rows. The difference came from one repeat in which the
+    compact-rows player attacked the same Tank from a different tile.
+    These results cover the initial brief on two Bean Island positions.
+    The historical replay used compact MCP tool replies without capture
+    facts. The compact profile now also reports in-progress captures in
+    its tool replies. A new replay compares the initial variants with
+    those replies available to all of them.
 
 ** DONE Investigate APC actions failing during human play
    In the latest =aw2-lab play= session, on day 13 the APC could not move and

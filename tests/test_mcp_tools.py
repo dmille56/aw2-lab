@@ -121,6 +121,7 @@ async def test_turn_brief_binds_read_only_choices_to_the_authenticated_slot(
             assert compact["format"] == "compact" and compact["revision"] == brief["revision"]
             assert compact["ready_units"][0] == ["1", "Infantry", [0, 0], 10]
             assert "reachable_tiles" not in compact
+            assert "capture_in_progress" not in compact
             assert len(compact_reply["content"][0]["text"]) < len(json.dumps(brief))
             assert (await call("get_turn_brief", compact_args, letter="o"))["isError"]
             assert payload(await call("get_turn_brief", args, letter="q"))["turn_ready"] is False
@@ -222,6 +223,60 @@ async def test_turn_brief_binds_read_only_choices_to_the_authenticated_slot(
             obscured.model_copy(update={"turn_ready": False, "cursor_recovery_available": True})
         )
         assert recovery.cursor_recovery_available and not recovery.turn_ready
+
+        capturing = replace(
+            battle,
+            units=(replace(own, unit_type=2, capture_points=10), opposing),
+            properties=(PropertyState(0, 0, 6, 0),),
+        )
+
+        def capture_entries(current):
+            snapshot = with_battle(current)
+            brief = build_turn_brief(snapshot, PlayerSlot.SLOT_1)
+            return (
+                compact_turn_brief(brief, state=snapshot)
+                .model_dump(mode="json", exclude_none=True)
+                .get("capture_in_progress")
+            )
+
+        assert capture_entries(capturing) == [
+            {"unit_id": "1", "tile": [0, 0], "points_captured": 10, "finishes_this_turn": True}
+        ]
+        damaged = replace(
+            capturing, units=(replace(capturing.units[0], internal_health=85), opposing)
+        )
+        assert capture_entries(damaged)[0]["finishes_this_turn"] is False
+        unknown = replace(
+            capturing,
+            co_effects_enabled=ObservedValue(ValueStatus.UNKNOWN, None, ("Unknown rules",)),
+        )
+        assert "finishes_this_turn" not in capture_entries(unknown)[0]
+        sami = replace(player, co_id=4)
+        sami_capture = replace(
+            damaged,
+            players=(sami, damaged.players[1]),
+            co_effects_enabled=ObservedValue(ValueStatus.AVAILABLE, True),
+        )
+        assert capture_entries(sami_capture)[0]["finishes_this_turn"] is True
+        borderline = replace(
+            sami_capture,
+            units=(replace(sami_capture.units[0], capture_points=6), opposing),
+        )
+        assert "finishes_this_turn" not in capture_entries(borderline)[0]
+        allied = replace(
+            capturing,
+            players=(player, replace(capturing.players[1], team_id=player.team_id)),
+            properties=(PropertyState(0, 0, 6, 2),),
+        )
+        assert capture_entries(allied) is None
+        assert (
+            capture_entries(
+                replace(
+                    capturing, units=(replace(capturing.units[0], used_this_turn=True), opposing)
+                )
+            )
+            is None
+        )
     finally:
         await runtime.controller.stop()
 

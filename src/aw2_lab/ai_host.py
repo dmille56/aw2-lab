@@ -28,6 +28,11 @@ every tile in its facility group. A missing reachable_tiles means no verified
 movement data; an empty list means no destinations. A missing turn_brief means
 the action reply has no new brief.
 
+capture_in_progress lists ready units already capturing a property.
+If finishes_this_turn is true, an in-place move_capture with an empty path
+can finish it. If that flag is absent, the outcome is unknown. Moving away
+forfeits points_captured.
+
 Tiles in compact replies are [x, y]. For action arguments, use the tool schema's
 {"x": x, "y": y} objects. Copy every step in the path, excluding the starting
 tile. Use the same action payload and request ID when retrying.

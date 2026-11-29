@@ -187,7 +187,7 @@ def test_live_mcp_hosts_play_shared_match(mode, red_protocol, tmp_path):
             blue = connected["blue_mcp"]
             match = await admin.create_match()
             match_id = match.match_id
-            for slot, _credential in zip(PlayerSlot, player_tokens, strict=True):
+            for slot in (PlayerSlot.SLOT_1, PlayerSlot.SLOT_2):
                 invitation = SecretStr(token_urlsafe(32))
                 await admin.invite(match_id, slot, invitation)
                 player = connected["red_sdk" if slot is PlayerSlot.SLOT_1 else "blue_sdk"]
@@ -310,6 +310,37 @@ def test_live_mcp_hosts_play_shared_match(mode, red_protocol, tmp_path):
                 "move_capture",
                 {"unit_id": infantry, "path": [{"x": 5, "y": 5}, {"x": 5, "y": 4}]},
                 MoveCaptureAction(unit_id=infantry, path=coords([(5, 5), (5, 4)])),
+            )
+            await red_do("end_turn", {}, EndTurnAction())
+            await mcp_action(blue, match_id, "end_turn", {})
+            red_mcp = connected["red_mcp"]
+            compact = {"match_id": str(match_id), "format": "compact"}
+            ready = await tool(red_mcp, "get_turn_brief", compact)
+            assert ready["capture_in_progress"] == [
+                {
+                    "unit_id": infantry,
+                    "tile": [5, 4],
+                    "points_captured": 10,
+                    "finishes_this_turn": True,
+                }
+            ]
+            completed = await tool(
+                red_mcp,
+                "play_action",
+                {
+                    **compact,
+                    "expected_revision": ready["revision"],
+                    "request_id": str(uuid4()),
+                    "action": {"kind": "move_capture", "unit_id": infantry, "path": []},
+                },
+            )
+            assert completed["command"]["status"] == "completed"
+            assert "capture_in_progress" not in completed["turn_brief"]
+            captured = await connected["red_sdk"].state(match_id)
+            battle = captured.observation.game_state.battle.value
+            assert (
+                next(prop.owner_slot for prop in battle.properties if (prop.x, prop.y) == (5, 4))
+                == 1
             )
             await red_do("end_turn", {}, EndTurnAction())
             await mcp_action(blue, match_id, "surrender", {})
