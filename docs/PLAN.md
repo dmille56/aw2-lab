@@ -274,14 +274,16 @@ and credential handling. Track this deferred investigation in
 
 ### Versus follow-up
 
-- [ ] Add AI model tournaments for 4, 8, or 16 Pi models. Play a single round
+- [x] Add AI model tournaments for 4, 8, or 16 Pi models. Play a single round
   robin within each group, then seeded playoffs with two games per series and
-  swapped sides. Use group-stage seeding to resolve tied playoff series. The
-  final decides first and second place, and a bronze match decides third.
+  swapped sides. Every model uses the same CO, Andy by default. Use group-stage
+  seeding to resolve tied playoff series. The final decides first and second
+  place, and a bronze match decides third.
   Rank every entrant by per-tournament Elo, starting at 1500 and using verified
   AW2 wins, losses, and draws. Launch and follow tournaments from the CLI, with
   live games available in the existing read-only viewer. Save completed results
-  so an interrupted tournament can resume at the first unfinished game.
+  so an interrupted tournament can resume at the first unfinished game. See
+  the [tournament CLI guide](../README.md#run-an-ai-model-tournament).
 
 ## Validation and research uncertainties
 

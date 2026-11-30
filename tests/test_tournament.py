@@ -1,0 +1,394 @@
+"""Tournament rules, durable resume, and opt-in emulator acceptance."""
+
+import asyncio
+import json
+import os
+from collections import Counter
+from types import SimpleNamespace
+from uuid import uuid4
+
+import httpx
+import pytest
+from pydantic import ValidationError
+
+from aw2_lab import play, tournament
+from aw2_lab.match_contract import (
+    CommandStatus,
+    EndTurnAction,
+    MatchLifecycle,
+    PlayerSlot,
+    SurrenderAction,
+)
+from aw2_lab.sdk import AsyncAW2Client
+from aw2_lab.state_model import VersusOutcome, VersusPlayerResult
+
+MODELS = tuple(f"provider/model-{index}" for index in range(16))
+
+
+def event(size=4, **settings):
+    config = tournament.TournamentConfig(size=size, models=MODELS[:size], seed=42)
+    return tournament.Tournament.create(config, tournament.PlaySettings(**settings))
+
+
+def score(game, outcome):
+    game.result = tournament.GameResult(match_id=uuid4(), outcome=outcome)
+
+
+@pytest.mark.parametrize("size, expected_games", [(4, 14), (8, 20), (16, 40)])
+def test_schedule_balances_groups_and_swaps_playoff_sides(size, expected_games):
+    bracket = event(size)
+    other_config = bracket.config.model_copy(update={"models": MODELS[:size][::-1]})
+    other = tournament.Tournament.create(other_config, bracket.play_settings)
+    assert bracket.groups == other.groups
+    group_games = list(bracket.games)
+    assert len(group_games) == size // 4 * 6
+    assert Counter(player for game in group_games for player in (game.slot_1, game.slot_2)) == {
+        model: 3 for model in MODELS[:size]
+    }
+    assert set(Counter(game.slot_1 for game in group_games).values()) == {1, 2}
+    assert len({frozenset((game.slot_1, game.slot_2)) for game in group_games}) == len(group_games)
+    for game in group_games:
+        score(game, "draw")
+    bracket.advance()
+    a = bracket.groups["A"]
+    first_round = bracket.series_standings()
+    if size == 4:
+        expected_pairs = [(a[0], a[3]), (a[1], a[2])]
+    else:
+        b = bracket.groups["B"]
+        expected_pairs = [(a[0], b[1]), (b[0], a[1])]
+        if size == 16:
+            c, d = bracket.groups["C"], bracket.groups["D"]
+            expected_pairs = [(a[0], b[1]), (c[0], d[1]), (b[0], a[1]), (d[0], c[1])]
+    assert [row.models for row in first_round.values()] == expected_pairs
+    processed = len(group_games)
+    while not bracket.completed:
+        for first, second in zip(
+            bracket.games[processed::2],
+            bracket.games[processed + 1 :: 2],
+            strict=True,
+        ):
+            assert (first.slot_1, first.slot_2) == (second.slot_2, second.slot_1)
+            score(first, "draw")
+            score(second, "draw")
+        processed = len(bracket.games)
+        bracket.advance()
+    series = bracket.series_standings()
+    assert len(bracket.games) == expected_games
+    assert len({game.id for game in bracket.games}) == expected_games
+    assert all(row.decided_by_seed for row in series.values())
+    assert tournament.podium(series) == {
+        "first": a[0],
+        "second": a[1] if size == 4 else b[0],
+        "third": {4: a[2], 8: a[1], 16: bracket.groups.get("C", a)[0]}[size],
+    }
+    assert all(row.elo == 1500 for row in bracket.ratings())
+
+
+def test_group_head_to_head_breaks_tie_before_draw_order():
+    a, b, c, d = MODELS[:4]
+
+    def win(first, second):
+        game = tournament.Game(id=f"{first}-{second}", pairing="A", slot_1=first, slot_2=second)
+        score(game, "slot_1")
+        return game
+
+    rows = tournament.rank_group(
+        (b, a, c, d),
+        [
+            win(a, b),
+            win(b, c),
+            win(c, a),
+            win(a, d),
+            win(b, d),
+            win(d, c),
+        ],
+    )
+    assert [(row.model, row.points) for row in rows] == [(a, 6), (b, 6), (d, 3), (c, 3)]
+
+
+def test_elo_uses_raw_game_outcomes_and_both_pre_game_ratings():
+    bracket = event()
+    first, second = bracket.games[0], bracket.games[2]
+    score(first, "slot_1")
+    score(second, "draw")
+    ratings = {row.model: row for row in bracket.ratings()}
+    assert ratings[first.slot_2].elo == 1484
+    change = 32 * (0.5 - 1 / (1 + 10 ** (-16 / 400)))
+    assert ratings[first.slot_1].elo == pytest.approx(1516 + change)
+    assert ratings[second.slot_2].elo == pytest.approx(1500 - change)
+    assert ratings[first.slot_1].wins == 1 and ratings[first.slot_1].draws == 1
+    assert sum(row.elo for row in ratings.values()) == pytest.approx(6000)
+
+
+def test_playoff_series_counts_each_model_across_the_slot_swap():
+    bracket = event()
+    for game in bracket.games:
+        score(game, "draw")
+    bracket.advance()
+    first, second = bracket.games[6:8]
+    score(first, "slot_2")
+    score(second, "slot_1")
+    series = bracket.series_standings()[first.pairing]
+    assert series.score == (0, 2)
+    assert series.winner == first.slot_2 and series.loser == first.slot_1
+    assert not series.decided_by_seed
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"size": 6},
+        {"models": MODELS[:3]},
+        {"models": (MODELS[0],) * 4},
+        {"models": (*MODELS[:3], "unqualified")},
+        {"map": "four_corners"},
+        {"co": "invalid"},
+        {"co_1": "andy", "co_2": "max"},
+        {"day_limit": 4},
+        {"seed": -1},
+    ],
+)
+def test_rejects_invalid_tournament_config(changes):
+    with pytest.raises(ValidationError):
+        tournament.TournamentConfig.model_validate({"size": 4, "models": MODELS[:4]} | changes)
+
+
+@pytest.mark.parametrize("options, co", [({}, "andy"), ({"co": "sami"}, "sami")])
+def test_every_tournament_slot_uses_the_shared_co(options, co):
+    config = tournament.TournamentConfig.model_validate({"size": 4, "models": MODELS[:4]} | options)
+    assert tuple(player.co_id for player in config.match_configuration().players) == (co, co)
+
+
+@pytest.mark.parametrize(
+    "outcomes, expected",
+    [
+        (("win", "loss"), "slot_1"),
+        (("loss", "win"), "slot_2"),
+        (("draw", "draw"), "draw"),
+        (("win", "win"), None),
+        (("unknown", "loss"), None),
+        ((), None),
+    ],
+)
+def test_requires_verified_two_slot_match_result(outcomes, expected):
+    match_id = uuid4()
+    state = SimpleNamespace(
+        settled=True,
+        summary=SimpleNamespace(lifecycle=MatchLifecycle.FINISHED, match_id=match_id),
+        observation=SimpleNamespace(
+            game_state=SimpleNamespace(
+                versus_result=tuple(
+                    VersusPlayerResult(PlayerSlot(f"slot_{slot}"), VersusOutcome(outcome))
+                    for slot, outcome in enumerate(outcomes, 1)
+                ),
+                versus_final_day=5,
+            )
+        ),
+    )
+    if expected:
+        result = tournament.GameResult.from_match(state)
+        assert (result.match_id, result.outcome, result.final_day) == (match_id, expected, 5)
+    else:
+        with pytest.raises(tournament.TournamentError, match="without a verified"):
+            tournament.GameResult.from_match(state)
+
+
+@pytest.mark.anyio
+async def test_failure_and_interrupt_resume_only_unscored_games(tmp_path, capsys):
+    bracket = event(8)
+    stop = asyncio.Event()
+    played = []
+
+    async def play_game(game, directory, ready, record):
+        match_id = uuid4()
+        ready(match_id)
+        played.append((game.id, directory.name, match_id))
+        if len(played) == 2:
+            raise play.PlayError("model host failed")
+        if len(played) == 3:
+            stop.set()
+            return
+        record(tournament.GameResult(match_id=match_id, outcome="slot_1"))
+
+    with pytest.raises(play.PlayError, match="model host failed"):
+        await tournament.run_tournament(tmp_path, bracket, play_game, stop)
+    paused = tournament.read_report(tmp_path)
+    assert paused.status == "paused"
+    assert paused.games[0].result.match_id == played[0][2]
+    assert paused.games[1].attempts[0].status == "failed"
+    await tournament.run_tournament(tmp_path, paused, play_game, stop)
+    assert paused.games[1].attempts[1].status == "interrupted"
+
+    resumed = tournament.read_report(tmp_path)
+    stop.clear()
+    await tournament.run_tournament(tmp_path, resumed, play_game, stop)
+    assert resumed.completed
+    assert [attempt for _, attempt, _ in played[:4]] == [
+        "attempt-1",
+        "attempt-1",
+        "attempt-2",
+        "attempt-3",
+    ]
+    assert len({game_id for game_id, _, _ in played}) == 20
+    assert sum(row.wins + row.draws + row.losses for row in resumed.ratings()) == 40
+    report = json.loads((tmp_path / tournament.REPORT_NAME).read_text())
+    assert set(report["podium"]) == {"first", "second", "third"}
+    assert len(report["ratings"]) == 8
+    assert (tmp_path / tournament.REPORT_NAME).stat().st_mode & 0o077 == 0
+    assert "Tournament Elo" in capsys.readouterr().out
+    number_played = len(played)
+    await tournament.run_tournament(tmp_path, tournament.read_report(tmp_path), play_game, stop)
+    assert len(played) == number_played
+
+
+@pytest.mark.anyio
+async def test_timeout_never_awards_a_game(tmp_path):
+    bracket = event(game_timeout=0.01)
+
+    async def stall(game, directory, ready, record):
+        await asyncio.Event().wait()
+
+    with pytest.raises(tournament.TournamentError, match="Game timed out"):
+        await tournament.run_tournament(tmp_path, bracket, stall, asyncio.Event())
+    paused = tournament.read_report(tmp_path)
+    assert paused.status == "paused"
+    assert paused.games[0].attempts[0].status == "timed_out"
+    assert all(row.elo == 1500 for row in paused.ratings())
+
+
+def test_status_is_read_only_and_runner_lock_is_exclusive(tmp_path, capsys):
+    bracket = event()
+    tournament.write_report(tmp_path, bracket)
+    with tournament.lock_run(tmp_path):
+        with (
+            pytest.raises(tournament.TournamentError, match="Another runner"),
+            tournament.lock_run(tmp_path),
+        ):
+            pytest.fail("the second runner acquired the lock")
+        tournament.main(["status", str(tmp_path)])
+    assert "0/14 games" in capsys.readouterr().out
+
+
+def test_cli_run_and_resume_reuse_saved_match_and_ai_settings(tmp_path, monkeypatch):
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(f"size = 4\nmodels = {json.dumps(MODELS[:4])}\nday_limit = 9\n")
+    run_directory = tmp_path / "tournament"
+    calls = []
+
+    async def scripted_match(args, *, config, stop, on_ready, on_result):
+        calls.append((args.run_dir.name, args.model_1, args.model_2))
+        assert args.thinking == "low" and args.ai_mcp_profile == "compact"
+        assert args.no_browser and config.rules.day_limit == 9
+        match_id = uuid4()
+        on_ready(match_id)
+        on_result(
+            SimpleNamespace(
+                settled=True,
+                summary=SimpleNamespace(lifecycle=MatchLifecycle.FINISHED, match_id=match_id),
+                observation=SimpleNamespace(
+                    game_state=SimpleNamespace(
+                        versus_result=tuple(
+                            VersusPlayerResult(slot, VersusOutcome.DRAW)
+                            for slot in (PlayerSlot.SLOT_1, PlayerSlot.SLOT_2)
+                        ),
+                        versus_final_day=9,
+                    )
+                ),
+            )
+        )
+        if len(calls) == 1:
+            stop.set()
+
+    monkeypatch.setattr(tournament, "preflight", lambda args: None)
+    monkeypatch.setattr(play, "run", scripted_match)
+    with pytest.raises(SystemExit) as paused:
+        tournament.main(
+            [
+                "run",
+                str(config_path),
+                "--run-dir",
+                str(run_directory),
+                "--thinking",
+                "low",
+                "--ai-mcp-profile",
+                "compact",
+            ]
+        )
+    assert paused.value.code == 130
+    config_path.unlink()
+    tournament.main(["resume", str(run_directory)])
+    bracket = tournament.read_report(run_directory)
+    assert bracket.completed
+    assert calls == [("attempt-1", game.slot_1, game.slot_2) for game in bracket.games]
+
+
+@pytest.mark.skipif(
+    os.environ.get("AW2_RUN_TOURNAMENT_TESTS") != "1" or not os.environ.get("AW2_ROM_PATH"),
+    reason="set AW2_RUN_TOURNAMENT_TESTS=1 and AW2_ROM_PATH for real mGBA games",
+)
+@pytest.mark.parametrize("draw", [False, True])
+@pytest.mark.anyio
+async def test_live_runner_collects_result_and_issues_read_only_view(tmp_path, monkeypatch, draw):
+    run_directory = tmp_path / "match"
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    (assets / "index.html").write_text('<meta name="aw2-local-launch" content="1">')
+    config = event().config.model_copy(update={"day_limit": 5}).match_configuration()
+    options = play.parser().parse_args(
+        [
+            "ai-vs-ai",
+            "--run-dir",
+            str(run_directory),
+            "--client-dist",
+            str(assets),
+            "--pi-bin",
+            "true",
+            "--model",
+            MODELS[0],
+            "--no-browser",
+        ]
+    )
+    results = []
+    watch_verified = asyncio.Event()
+
+    async def scripted_slot(*, slot, token, match_id, base_url, **_):
+        if slot is PlayerSlot.SLOT_1:
+            links = json.loads((run_directory / "views.json").read_text())
+            ticket = links["Watch (read only)"].split("#launch=")[1]
+            async with httpx.AsyncClient(base_url=base_url, trust_env=False) as viewer:
+                claim = await viewer.post("/local-launch/claim", json={"ticket": ticket})
+                assert claim.status_code == 200 and claim.json()["match_id"] == str(match_id)
+                viewer.headers["Authorization"] = f"Bearer {claim.json()['token']}"
+                assert (await viewer.get(f"/v1/matches/{match_id}/state")).status_code == 200
+                assert (await viewer.post(f"/v1/matches/{match_id}/commands")).status_code == 403
+            watch_verified.set()
+        else:
+            await watch_verified.wait()
+        async with AsyncAW2Client(base_url, credential=token) as player:
+            while True:
+                state = await player.wait_for_turn(match_id, slot)
+                if state.summary.lifecycle is MatchLifecycle.FINISHED:
+                    return
+                action = EndTurnAction() if draw else SurrenderAction()
+                receipt = await player.submit(match_id, state.summary.revision, action)
+                result = await player.wait_for_command(match_id, receipt.command_id, timeout=120)
+                assert result.status is CommandStatus.COMPLETED, result
+
+    monkeypatch.setattr(play, "ai_player", scripted_slot)
+    async with asyncio.timeout(240):
+        await play.run(
+            options,
+            config=config,
+            stop=asyncio.Event(),
+            on_result=lambda state: results.append(tournament.GameResult.from_match(state)),
+        )
+    assert watch_verified.is_set()
+    assert len(results) == 1 and results[0].outcome == ("draw" if draw else "slot_2")
+    if draw:
+        assert results[0].final_day == 5
+    metadata = json.loads((run_directory / "match.json").read_text())
+    assert metadata["match_id"] == str(results[0].match_id)
+    async with httpx.AsyncClient(timeout=1, trust_env=False) as client:
+        with pytest.raises(httpx.ConnectError):
+            await client.get(metadata["base_url"] + "/health")

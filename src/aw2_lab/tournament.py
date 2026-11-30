@@ -1,0 +1,627 @@
+"""Schedule local AW2 tournaments and record verified game results."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import fcntl
+import json
+import os
+import random
+import secrets
+import shutil
+import tempfile
+import tomllib
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Annotated, Literal
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from aw2_lab import play
+from aw2_lab.api_contract import VERIFIED_CONFIGURATION, MatchConfiguration, StateResponse
+from aw2_lab.api_validation import validate_configuration
+from aw2_lab.map_catalog import MAPS_BY_ID, MapId
+from aw2_lab.match_contract import CoId, MatchLifecycle, PlayerSlot
+from aw2_lab.sdk import SDKError
+from aw2_lab.state_model import VersusOutcome
+from aw2_lab.storage import resolve_storage_root
+from aw2_lab.turn_brief import BriefFormat
+
+Size = Literal[4, 8, 16]
+Stage = Literal["groups", "quarterfinal", "semifinal", "medals"]
+Outcome = Literal["slot_1", "slot_2", "draw"]
+RunStatus = Literal["running", "paused", "completed"]
+AttemptStatus = Literal["running", "completed", "interrupted", "failed", "timed_out"]
+GAME_COUNTS: dict[Size, int] = {4: 14, 8: 20, 16: 40}
+# Each round uses every model once. Each model plays first once or twice.
+GROUP_PAIRINGS = ((0, 1), (2, 3), (0, 2), (1, 3), (3, 0), (1, 2))
+INITIAL_ELO = 1500
+ELO_K = 32
+REPORT_NAME = "tournament.json"
+
+
+class TournamentError(play.PlayError):
+    """An actionable tournament configuration or execution failure."""
+
+
+class TournamentModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+
+class TournamentConfig(TournamentModel):
+    size: Size
+    models: tuple[
+        Annotated[
+            str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*/[^/\s\p{Cc}]+(?:/[^/\s\p{Cc}]+)*$")
+        ],
+        ...,
+    ]
+    seed: Annotated[int, Field(strict=True, ge=0, lt=2**63)] = Field(
+        default_factory=lambda: secrets.randbits(63)
+    )
+    map: MapId = "sabre_range"
+    co: CoId = "andy"
+    day_limit: Annotated[int, Field(strict=True, ge=5, le=99)] = 30
+
+    @model_validator(mode="after")
+    def validate_roster(self) -> TournamentConfig:
+        if len(self.models) != self.size or len(set(self.models)) != self.size:
+            raise ValueError("Provide exactly size distinct Pi provider/model identifiers")
+        if MAPS_BY_ID[self.map].player_count != 2:
+            raise ValueError("Tournament map must support exactly two players")
+        return self
+
+    def match_configuration(self) -> MatchConfiguration:
+        data = VERIFIED_CONFIGURATION.model_dump(mode="json")
+        data["map_id"] = self.map
+        for player in data["players"]:
+            player["co_id"] = self.co
+        data["rules"]["day_limit"] = self.day_limit
+        return validate_configuration(MatchConfiguration.model_validate(data))
+
+
+class PlaySettings(TournamentModel):
+    thinking: Literal["off", "minimal", "low", "medium", "high", "xhigh", "max"] = "medium"
+    ai_mcp_profile: BriefFormat = "standard"
+    ai_turn_timeout: Annotated[float, Field(gt=0, lt=86400)] = 600
+    ai_turn_attempts: Annotated[int, Field(ge=1)] = 3
+    game_timeout: Annotated[float, Field(gt=0, lt=86400)] = 14400
+
+
+class GameResult(TournamentModel):
+    match_id: UUID
+    outcome: Outcome
+    final_day: int | None = None
+
+    @classmethod
+    def from_match(cls, state: StateResponse) -> GameResult:
+        if (
+            state.settled
+            and state.summary.lifecycle is MatchLifecycle.FINISHED
+            and state.observation
+        ):
+            game_state = state.observation.game_state
+            results = game_state.versus_result or ()
+            slots = {result.slot: result.outcome for result in results}
+            if len(results) == 2 and slots.keys() == {PlayerSlot.SLOT_1, PlayerSlot.SLOT_2}:
+                outcomes = slots[PlayerSlot.SLOT_1], slots[PlayerSlot.SLOT_2]
+                verified: dict[tuple[VersusOutcome, VersusOutcome], Outcome] = {
+                    (VersusOutcome.WIN, VersusOutcome.LOSS): "slot_1",
+                    (VersusOutcome.LOSS, VersusOutcome.WIN): "slot_2",
+                    (VersusOutcome.DRAW, VersusOutcome.DRAW): "draw",
+                }
+                result = verified.get(outcomes)
+                if result is not None:
+                    return cls(
+                        match_id=state.summary.match_id,
+                        outcome=result,
+                        final_day=game_state.versus_final_day,
+                    )
+        raise TournamentError("AW2 finished without a verified two-player win or draw")
+
+
+class Attempt(TournamentModel):
+    directory: str
+    status: AttemptStatus = "running"
+    match_id: UUID | None = None
+
+
+class Game(TournamentModel):
+    id: str
+    pairing: str
+    slot_1: str
+    slot_2: str
+    attempts: list[Attempt] = Field(default_factory=list)
+    result: GameResult | None = None
+
+    @property
+    def winner(self) -> str | None:
+        if self.result is None or self.result.outcome == "draw":
+            return None
+        return self.slot_1 if self.result.outcome == "slot_1" else self.slot_2
+
+
+class GroupStanding(TournamentModel):
+    model: str
+    wins: int = 0
+    draws: int = 0
+    losses: int = 0
+
+    @property
+    def points(self) -> int:
+        return 3 * self.wins + self.draws
+
+
+class Rating(GroupStanding):
+    elo: float = INITIAL_ELO
+
+
+class SeriesStanding(TournamentModel):
+    id: str
+    models: tuple[str, str]
+    score: tuple[float, float]
+    winner: str | None = None
+    loser: str | None = None
+    decided_by_seed: bool = False
+
+
+class Tournament(TournamentModel):
+    schema_version: Literal[1] = 1
+    config: TournamentConfig
+    match_configuration: MatchConfiguration
+    play_settings: PlaySettings
+    groups: dict[str, tuple[str, ...]]
+    games: list[Game]
+    stage: Stage = "groups"
+    status: RunStatus = "running"
+
+    @property
+    def completed(self) -> bool:
+        return self.status == "completed"
+
+    @classmethod
+    def create(cls, config: TournamentConfig, settings: PlaySettings) -> Tournament:
+        entrants = sorted(config.models)
+        random.Random(config.seed).shuffle(entrants)
+        groups = {
+            chr(ord("A") + chunk // 4): tuple(entrants[chunk : chunk + 4])
+            for chunk in range(0, config.size, 4)
+        }
+        games = [
+            Game(
+                id=f"group-{group.lower()}-{number}",
+                pairing=group,
+                slot_1=members[a],
+                slot_2=members[b],
+            )
+            for group, members in groups.items()
+            for number, (a, b) in enumerate(GROUP_PAIRINGS, 1)
+        ]
+        return cls(
+            config=config,
+            match_configuration=config.match_configuration(),
+            play_settings=settings,
+            groups=groups,
+            games=games,
+        )
+
+    def group_standings(self) -> dict[str, list[GroupStanding]]:
+        return {
+            group: rank_group(members, [game for game in self.games if game.pairing == group])
+            for group, members in self.groups.items()
+        }
+
+    def seeds(self) -> dict[str, int]:
+        shuffled = tuple(model for group in self.groups.values() for model in group)
+        rows = [
+            (place, -row.points, -row.wins, shuffled.index(row.model), row.model)
+            for standings in self.group_standings().values()
+            for place, row in enumerate(standings, 1)
+        ]
+        return {row[-1]: seed for seed, row in enumerate(sorted(rows), 1)}
+
+    def series_standings(self) -> dict[str, SeriesStanding]:
+        pairs: dict[str, list[Game]] = {}
+        for game in self.games:
+            if game.pairing not in self.groups:
+                pairs.setdefault(game.pairing, []).append(game)
+        seeds = self.seeds()
+        return {name: rank_series(name, games, seeds) for name, games in pairs.items()}
+
+    def schedule_series(self, name: str, first: str, second: str) -> None:
+        self.games.extend(
+            (
+                Game(id=f"{name}-1", pairing=name, slot_1=first, slot_2=second),
+                Game(id=f"{name}-2", pairing=name, slot_1=second, slot_2=first),
+            )
+        )
+
+    def advance(self) -> None:
+        """Schedule the next complete round once the current round has settled."""
+        if any(game.result is None for game in self.games):
+            return
+        if self.stage == "medals":
+            self.status = "completed"
+            return
+        if self.stage == "groups":
+            groups = {
+                group: [row.model for row in rows] for group, rows in self.group_standings().items()
+            }
+            self.stage = "quarterfinal" if self.config.size == 16 else "semifinal"
+            a = groups["A"]
+            if self.config.size == 4:
+                pairs = [(a[0], a[3]), (a[1], a[2])]
+            else:
+                b = groups["B"]
+                pairs = [(a[0], b[1]), (b[0], a[1])]
+                if self.config.size == 16:
+                    c, d = groups["C"], groups["D"]
+                    pairs = [(a[0], b[1]), (c[0], d[1]), (b[0], a[1]), (d[0], c[1])]
+            for number, (higher, lower) in enumerate(pairs, 1):
+                self.schedule_series(f"{self.stage}-{number}", higher, lower)
+            return
+        series = self.series_standings()
+        if self.stage == "quarterfinal":
+            self.stage = "semifinal"
+            for semifinal, quarterfinal in enumerate((1, 3), 1):
+                first = series[f"quarterfinal-{quarterfinal}"].winner
+                second = series[f"quarterfinal-{quarterfinal + 1}"].winner
+                assert first is not None and second is not None
+                self.schedule_series(f"semifinal-{semifinal}", first, second)
+        else:
+            self.stage = "medals"
+            one, two = series["semifinal-1"], series["semifinal-2"]
+            assert one.loser and two.loser and one.winner and two.winner
+            self.schedule_series("bronze", one.loser, two.loser)
+            self.schedule_series("final", one.winner, two.winner)
+
+    def ratings(self) -> list[Rating]:
+        ratings = {model: Rating(model=model) for model in self.config.models}
+        for game in self.games:
+            if game.result is None:
+                continue
+            first, second = ratings[game.slot_1], ratings[game.slot_2]
+            score = game_score(game, first.model)
+            expected = 1 / (1 + 10 ** ((second.elo - first.elo) / 400))
+            change = ELO_K * (score - expected)
+            first.elo += change
+            second.elo -= change
+            count_game(first, score)
+            count_game(second, 1 - score)
+        return sorted(ratings.values(), key=lambda row: (-row.elo, row.model))
+
+
+def game_score(game: Game, model: str) -> float:
+    assert game.result is not None
+    if game.result.outcome == "draw":
+        return 0.5
+    return float(game.winner == model)
+
+
+def count_game(standing: GroupStanding, score: float) -> None:
+    if score == 1:
+        standing.wins += 1
+    elif score == 0.5:
+        standing.draws += 1
+    else:
+        standing.losses += 1
+
+
+def rank_group(members: tuple[str, ...], games: list[Game]) -> list[GroupStanding]:
+    standings = {model: GroupStanding(model=model) for model in members}
+    mini_table = dict.fromkeys(members, 0)
+    for game in games:
+        if game.result is not None:
+            score = game_score(game, game.slot_1)
+            count_game(standings[game.slot_1], score)
+            count_game(standings[game.slot_2], 1 - score)
+    for game in games:
+        first, second = standings[game.slot_1], standings[game.slot_2]
+        if game.result is None or first.points != second.points:
+            continue
+        if game.winner is None:
+            mini_table[first.model] += 1
+            mini_table[second.model] += 1
+        else:
+            mini_table[game.winner] += 3
+    return sorted(
+        standings.values(),
+        key=lambda row: (-row.points, -mini_table[row.model], -row.wins, members.index(row.model)),
+    )
+
+
+def rank_series(name: str, games: list[Game], seeds: dict[str, int]) -> SeriesStanding:
+    first, second = games[0].slot_1, games[0].slot_2
+    completed = [game for game in games if game.result is not None]
+    score = sum(game_score(game, first) for game in completed)
+    other_score = len(completed) - score
+    series = SeriesStanding(id=name, models=(first, second), score=(score, other_score))
+    if len(completed) == 2:
+        series.decided_by_seed = score == other_score
+        first_wins = seeds[first] < seeds[second] if series.decided_by_seed else score > other_score
+        series.winner, series.loser = (first, second) if first_wins else (second, first)
+    return series
+
+
+def write_report(directory: Path, tournament: Tournament) -> None:
+    series = tournament.series_standings()
+    snapshot = {
+        **tournament.model_dump(mode="json"),
+        "standings": {
+            group: [{**row.model_dump(), "points": row.points} for row in rows]
+            for group, rows in tournament.group_standings().items()
+        },
+        "bracket": [round_.model_dump() for round_ in series.values()],
+        "podium": podium(series),
+        "ratings": [
+            {"rank": place, **row.model_dump(), "change": row.elo - INITIAL_ELO}
+            for place, row in enumerate(tournament.ratings(), 1)
+        ],
+    }
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=directory, prefix=".tournament-", delete=False
+    ) as output:
+        temporary = Path(output.name)
+        try:
+            json.dump(snapshot, output, indent=2)
+            output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
+            output.close()
+            temporary.replace(directory / REPORT_NAME)
+            descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def read_report(directory: Path) -> Tournament:
+    data = json.loads((directory / REPORT_NAME).read_text())
+    if not isinstance(data, dict):
+        raise TournamentError("Invalid tournament report")
+    for field in ("standings", "bracket", "podium", "ratings"):
+        data.pop(field, None)
+    return Tournament.model_validate(data)
+
+
+def podium(series: dict[str, SeriesStanding]) -> dict[str, str]:
+    final, bronze = series.get("final"), series.get("bronze")
+    if final and bronze and final.winner and final.loser and bronze.winner:
+        return {"first": final.winner, "second": final.loser, "third": bronze.winner}
+    return {}
+
+
+def show_status(tournament: Tournament) -> None:
+    count = sum(game.result is not None for game in tournament.games)
+    print(f"Tournament {tournament.status} · {count}/{GAME_COUNTS[tournament.config.size]} games")
+    for group, rows in tournament.group_standings().items():
+        standings = ", ".join(f"{row.model} ({row.points} pts)" for row in rows)
+        print(f"Group {group} · {standings}")
+    series = tournament.series_standings()
+    for pairing in series.values():
+        first, second = pairing.models
+        one, two = pairing.score
+        decision = f" · {pairing.winner} wins" if pairing.winner is not None else ""
+        if pairing.decided_by_seed:
+            decision += " on group-stage seed"
+        print(f"{pairing.id.capitalize()} · {first} {one:g}–{two:g} {second}{decision}")
+    for medal_place, model in podium(series).items():
+        print(f"{medal_place.capitalize()} · {model}")
+    if not count:
+        return
+    print("Tournament Elo")
+    for place, row in enumerate(tournament.ratings(), 1):
+        change = round(row.elo) - INITIAL_ELO
+        print(
+            f"{place:>2}. {row.model}  {row.elo:.0f} ({change:+d})"
+            f"  {row.wins}W {row.draws}D {row.losses}L"
+        )
+
+
+@contextmanager
+def lock_run(directory: Path) -> Iterator[None]:
+    with (directory / ".runner.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise TournamentError("Another runner is active for this tournament") from None
+        yield
+
+
+PlayGame = Callable[
+    [Game, Path, Callable[[UUID], None], Callable[[GameResult], None]], Awaitable[None]
+]
+
+
+async def run_tournament(
+    directory: Path, tournament: Tournament, play_game: PlayGame, stop: asyncio.Event
+) -> None:
+    if tournament.completed:
+        return
+    tournament.status = "running"
+    for game in tournament.games:
+        for attempt in game.attempts:
+            if attempt.status == "running":
+                attempt.status = "interrupted"
+
+    async def run_game(game: Game) -> None:
+        pending = Attempt(directory=f"games/{game.id}/attempt-{len(game.attempts) + 1}")
+        game.attempts.append(pending)
+        write_report(directory, tournament)
+        number = sum(item.result is not None for item in tournament.games) + 1
+        total = GAME_COUNTS[tournament.config.size]
+        print(
+            f"Game {number}/{total} · {game.id} · slot 1 {game.slot_1} vs. slot 2 {game.slot_2}",
+            flush=True,
+        )
+
+        def match_ready(match_id: UUID) -> None:
+            pending.match_id = match_id
+            write_report(directory, tournament)
+
+        def record_result(result: GameResult) -> None:
+            if game.result is not None or result.match_id != pending.match_id:
+                raise TournamentError("Result does not match the active unscored game")
+            pending.status = "completed"
+            game.result = result
+            tournament.advance()
+            write_report(directory, tournament)
+            print(f"Result · {game.winner or 'draw'}", flush=True)
+            show_status(tournament)
+
+        try:
+            async with asyncio.timeout(tournament.play_settings.game_timeout):
+                await play_game(game, directory / pending.directory, match_ready, record_result)
+            if game.result is None and not stop.is_set():
+                raise TournamentError("Match runner stopped without reporting a result")
+        except TimeoutError:
+            if game.result is None:
+                pending.status = "timed_out"
+            raise TournamentError(
+                f"Game timed out. Inspect {directory / pending.directory}"
+            ) from None
+        except asyncio.CancelledError, KeyboardInterrupt:
+            if game.result is None:
+                pending.status = "interrupted"
+            raise
+        except Exception:
+            if game.result is None:
+                pending.status = "failed"
+            raise
+        finally:
+            if game.result is None and pending.status == "running":
+                pending.status = "interrupted"
+
+    try:
+        while not stop.is_set() and not tournament.completed:
+            game = next(item for item in tournament.games if item.result is None)
+            await run_game(game)
+    finally:
+        if not tournament.completed:
+            tournament.status = "paused"
+            write_report(directory, tournament)
+
+
+def parser() -> argparse.ArgumentParser:
+    cli = argparse.ArgumentParser(prog="aw2-lab tournament", description=__doc__)
+    commands = cli.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run", help="create and run a tournament from TOML")
+    run.add_argument("config", type=Path)
+    run.add_argument("--run-dir", type=Path, help="new private tournament directory")
+    run.add_argument(
+        "--game-timeout",
+        type=play.positive,
+        default=14400,
+        metavar="SECONDS",
+        help="complete-game timeout (default: four hours)",
+    )
+    play.add_ai_arguments(run)
+    resume = commands.add_parser("resume", help="continue a saved tournament")
+    resume.add_argument("directory", type=Path)
+    status = commands.add_parser("status", help="show the saved tournament report")
+    status.add_argument("directory", type=Path)
+    for command in (run, resume):
+        play.add_runtime_arguments(command)
+        command.add_argument("--open-browser", action="store_true", help="open each live game")
+    return cli
+
+
+async def execute(args: argparse.Namespace, directory: Path, tournament: Tournament) -> None:
+    config = validate_configuration(tournament.match_configuration)
+    stop = asyncio.Event()
+    settings = tournament.play_settings.model_dump(exclude={"game_timeout"})
+
+    async def play_game(
+        game: Game,
+        attempt: Path,
+        ready: Callable[[UUID], None],
+        record: Callable[[GameResult], None],
+    ) -> None:
+        match_args = argparse.Namespace(
+            **(
+                vars(args)
+                | settings
+                | {
+                    "mode": "ai-vs-ai",
+                    "human_slot": 1,
+                    "model": None,
+                    "model_1": game.slot_1,
+                    "model_2": game.slot_2,
+                    "max_ai_turns": 0,
+                    "no_browser": not args.open_browser,
+                    "run_dir": attempt,
+                }
+            )
+        )
+        await play.run(
+            match_args,
+            config=config,
+            stop=stop,
+            on_ready=ready,
+            on_result=lambda state: record(GameResult.from_match(state)),
+        )
+
+    with play.stop_on_signals(stop):
+        await run_tournament(directory, tournament, play_game, stop)
+
+
+def preflight(args: argparse.Namespace) -> None:
+    play.validate_runtime(args)
+    if shutil.which(args.pi_bin) is None:
+        raise TournamentError("AI tournaments require Pi. Set --pi-bin to the Pi executable.")
+
+
+def main(argv: list[str] | None = None) -> None:
+    cli = parser()
+    args = cli.parse_args(argv)
+    old_mask = os.umask(0o077)
+    try:
+        if args.command == "status":
+            show_status(read_report(args.directory.expanduser()))
+            return
+        if args.command == "run":
+            with args.config.expanduser().open("rb") as source:
+                config = TournamentConfig.model_validate(tomllib.load(source))
+            settings = PlaySettings.model_validate(
+                {name: getattr(args, name) for name in PlaySettings.model_fields}
+            )
+            tournament = Tournament.create(config, settings)
+            preflight(args)
+            directory = resolve_storage_root(
+                args.run_dir
+                or Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+                / "aw2-lab/tournaments"
+                / str(uuid4())
+            )
+            directory.mkdir(parents=True, mode=0o700)
+        else:
+            directory = resolve_storage_root(args.directory)
+        with lock_run(directory):
+            if args.command == "run":
+                write_report(directory, tournament)
+            else:
+                tournament = read_report(directory)
+                if tournament.completed:
+                    show_status(tournament)
+                    return
+                preflight(args)
+            print(f"Tournament report · {directory / REPORT_NAME}", flush=True)
+            show_status(tournament)
+            try:
+                asyncio.run(execute(args, directory, tournament))
+            except play.PlayError, SDKError, OSError, ValueError:
+                print(f"Resume with aw2-lab tournament resume {directory}", flush=True)
+                raise
+            if tournament.status == "paused":
+                print(f"Tournament paused · aw2-lab tournament resume {directory}", flush=True)
+                cli.exit(130)
+    except (play.PlayError, SDKError, OSError, ValueError) as error:
+        cli.exit(1, f"aw2-lab tournament: {error}\n")
+    finally:
+        os.umask(old_mask)

@@ -34,6 +34,11 @@ def main() -> None:
 
         play_main(sys.argv[2:])
         return
+    if sys.argv[1:2] == ["tournament"]:
+        from aw2_lab.tournament import main as tournament_main
+
+        tournament_main(sys.argv[2:])
+        return
     if sys.argv[1:2] == ["sprite-audit"]:
         from aw2_lab.sprite_audit import main as sprite_audit_main
 
@@ -54,7 +59,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         prog="aw2-lab",
         epilog=(
-            "Start a match: aw2-lab play --help. Compare rendered ground with the sprite pack: "
+            "Start a match: aw2-lab play --help. AI tournaments: aw2-lab tournament --help. "
+            "Compare rendered ground with the sprite pack: "
             "aw2-lab sprite-audit --help. Research tools: aw2-lab dump-memory --help; "
             "aw2-lab diff-memory --help; aw2-lab watch-memory --help; "
             "aw2-lab record-cold-boot --help"

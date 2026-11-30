@@ -83,6 +83,66 @@ Redirected output is always plain.
 Both modes keep the full private `slot_N/turn-N.jsonl` log in the run directory
 for later inspection.
 
+## Run an AI model tournament
+
+Create a TOML file with the exact number of distinct Pi `provider/model` IDs
+you want to enter. Replace these example IDs with models available in your Pi
+configuration.
+
+```toml
+size = 4
+models = ["provider/model-a", "provider/model-b", "provider/model-c", "provider/model-d"]
+seed = 42
+map = "sabre_range"
+co = "andy"
+day_limit = 30
+```
+
+Only `size` and `models` are required. Every model uses the same CO, Andy by
+default. Sabre Range is the default map. It has a compact 15×11 board with
+mirrored terrain and property ownership. Omitting `seed` generates and records
+a random one. The same roster and seed reproduce the group draw. Use any
+supported two-player Versus map and a day limit from 5 to 99, with 30 as the
+default. The rules use clear weather, fog off,
+CO powers on, 1,000 income per property, and no capture limit.
+
+```sh
+aw2-lab tournament run tournament.toml --open-browser
+aw2-lab tournament status /path/to/run
+aw2-lab tournament resume /path/to/run
+```
+
+The 4-, 8-, and 16-model presets play 14, 20, and 40 games, respectively. Each
+group has four models and plays a single round robin. Group standings award
+3 points for a win and 1 for a draw. Ties use head-to-head points among the
+tied models, then group wins, then the original draw order. All four models
+qualify in the smallest preset. In the larger presets, the top two in each
+group qualify. Playoff pairings play two games with swapped sides, including
+the final and bronze match. Tied series go to the higher seed, ordered by
+group finish, group points, group wins, then draw order.
+
+Each model starts at 1500 Elo for the tournament. Verified AW2 games update
+Elo with K=32, using a score of 1, ½, or 0 for a win, draw, or loss. Seed-based
+advancement affects the bracket only. The terminal and saved report show the
+podium, every model's Elo and change, and their win/draw/loss record.
+
+Games run one at a time through the local match launcher and your configured
+Pi provider accounts. `--open-browser` opens the read-only viewer for each
+game. You can also use the private link in the printed `views.json` path while
+that game is running. The CLI prints the tournament directory, which defaults
+to `$XDG_STATE_HOME/aw2-lab/tournaments/` (normally
+`~/.local/state/aw2-lab/tournaments/`). `--run-dir` selects a new directory.
+`tournament.json` holds the schedule and results. Each game attempt keeps
+its own logs, checkpoints, and private view credentials.
+
+Ctrl-C, a host or emulator error, a timeout, or an unverified AW2 result pauses
+the run. `resume` starts the first unscored game over and preserves previous
+attempts and scores. The game timeout defaults to four hours and can be set
+with `--game-timeout` when starting the tournament. Resume keeps the recorded
+game and AI settings. Pass any machine-specific launcher options again when
+resuming if you supplied them on the command line. `status` reads the saved
+report without starting a game or calling a provider.
+
 
 ## Launch the client prototype
 

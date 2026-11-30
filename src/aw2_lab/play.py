@@ -39,6 +39,7 @@ from aw2_lab.emulator import EmulatorMode, EmulatorSettings
 from aw2_lab.local_launch import LocalLaunch
 from aw2_lab.map_catalog import MAPS_BY_ID
 from aw2_lab.match_contract import CO_ID_VALUES, CommandStatus, MatchLifecycle, PlayerSlot
+from aw2_lab.match_events import MatchUpdatedEvent, SnapshotEvent
 from aw2_lab.sdk import AsyncAW2Client, SDKError, WaitTimeout
 from aw2_lab.turn_brief import BriefFormat, TurnBrief, build_turn_brief, compact_turn_brief
 
@@ -123,6 +124,31 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--capture-limit", type=optional_limit, default=None, help="12–27 or none")
     result.add_argument("--fog", action=argparse.BooleanOptionalAction, default=False)
     result.add_argument("--co-powers", action=argparse.BooleanOptionalAction, default=True)
+    add_runtime_arguments(result)
+    result.add_argument(
+        "--run-dir", type=Path, help="new private directory; existing directories are never reused"
+    )
+    result.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="save private launch links instead of opening tabs",
+    )
+    result.add_argument(
+        "--model",
+        default=os.environ.get("AW2_AI_MODEL"),
+        help="Pi provider/model (otherwise use existing Pi default)",
+    )
+    add_ai_arguments(result)
+    result.add_argument(
+        "--max-ai-turns",
+        type=int,
+        default=0,
+        help="stop after this many AI turns; 0 means unlimited",
+    )
+    return result
+
+
+def add_runtime_arguments(result: argparse.ArgumentParser) -> None:
     result.add_argument("--rom", type=Path, default=os.environ.get("AW2_ROM_PATH"))
     result.add_argument(
         "--save-profile", type=Path, default=os.environ.get("AW2_SAVE_PROFILE_PATH")
@@ -138,20 +164,18 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--mgba-windowed")
     result.add_argument("--port", type=port_number, default=0)
     result.add_argument("--bridge-port", type=port_number, default=0)
-    result.add_argument(
-        "--run-dir", type=Path, help="new private directory; existing directories are never reused"
-    )
-    result.add_argument(
-        "--no-browser",
-        action="store_true",
-        help="save private launch links instead of opening tabs",
-    )
-    result.add_argument(
-        "--model",
-        default=os.environ.get("AW2_AI_MODEL"),
-        help="Pi provider/model (otherwise use existing Pi default)",
-    )
     result.add_argument("--pi-bin", default=os.environ.get("AW2_PI_BIN", "pi"))
+    result.add_argument("--startup-timeout", type=positive, default=120)
+    result.add_argument(
+        "--ai-log",
+        nargs="?",
+        const="summary",
+        choices=("summary", "details"),
+        help="show a live AI turn log; use details to include tool payloads and available thinking",
+    )
+
+
+def add_ai_arguments(result: argparse.ArgumentParser) -> None:
     result.add_argument(
         "--ai-mcp-profile",
         choices=("standard", "compact"),
@@ -163,28 +187,13 @@ def parser() -> argparse.ArgumentParser:
         choices=("off", "minimal", "low", "medium", "high", "xhigh", "max"),
         default="medium",
     )
-    result.add_argument("--startup-timeout", type=positive, default=120)
-    result.add_argument(
-        "--ai-log",
-        nargs="?",
-        const="summary",
-        choices=("summary", "details"),
-        help="show a live AI turn log; use details to include tool payloads and available thinking",
-    )
     result.add_argument("--ai-turn-timeout", type=positive, default=600)
-    result.add_argument(
-        "--max-ai-turns",
-        type=int,
-        default=0,
-        help="stop after this many AI turns; 0 means unlimited",
-    )
     result.add_argument(
         "--ai-turn-attempts",
         type=turn_attempts,
         default=3,
         help="host attempts per AI turn; a turn left open by an attempt is resumed within this bound",
     )
-    return result
 
 
 def slots_for(player_count: int) -> tuple[PlayerSlot, ...]:
@@ -527,9 +536,7 @@ async def wait_ready(base_url: str, task: asyncio.Task[None], timeout: float) ->
     raise PlayError("Timed out waiting for the local server/emulator")
 
 
-async def run(args: argparse.Namespace) -> None:
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-    config = configuration(args)
+def validate_runtime(args: argparse.Namespace) -> None:
     if not args.rom or not args.rom.expanduser().is_file():
         raise PlayError("Provide --rom or AW2_ROM_PATH pointing to your local ROM")
     validate_client_assets(args.client_dist)
@@ -538,9 +545,66 @@ async def run(args: argparse.Namespace) -> None:
         or args.save_profile.suffix.lower() not in {".sav", ".sps"}
     ):
         raise PlayError("Save profile must be an existing .sav or .sps file")
+
+
+@contextmanager
+def stop_on_signals(stop: asyncio.Event) -> Iterator[None]:
+    loop = asyncio.get_running_loop()
+    signals = (signal.SIGINT, signal.SIGTERM)
+    previous = {item: signal.getsignal(item) for item in signals}
+    for item in signals:
+        loop.add_signal_handler(item, stop.set)
+    try:
+        yield
+    finally:
+        for item in signals:
+            loop.remove_signal_handler(item)
+            signal.signal(item, previous[item])
+
+
+async def wait_for_result(base_url: str, operator: str, match_id: UUID) -> StateResponse:
+    async with AsyncAW2Client(base_url, credential=operator) as client:
+        stream = client.events(match_id)
+        try:
+            async for event in stream:
+                if not isinstance(event, (SnapshotEvent, MatchUpdatedEvent)):
+                    continue
+                state = event.payload
+                if state.summary.lifecycle is MatchLifecycle.FINISHED:
+                    return state
+                if state.summary.lifecycle in {
+                    MatchLifecycle.RECOVERY_REQUIRED,
+                    MatchLifecycle.CLOSED,
+                }:
+                    raise PlayError(
+                        f"Match became {state.summary.lifecycle.value} without a result"
+                    )
+        finally:
+            await stream.aclose()
+    raise PlayError("Match event stream ended without a result")
+
+
+async def run(
+    args: argparse.Namespace,
+    *,
+    config: MatchConfiguration | None = None,
+    stop: asyncio.Event | None = None,
+    on_ready: Callable[[UUID], None] | None = None,
+    on_result: Callable[[StateResponse], None] | None = None,
+) -> None:
+    if stop is None:
+        stop = asyncio.Event()
+        with stop_on_signals(stop):
+            await run(args, config=config, stop=stop, on_ready=on_ready, on_result=on_result)
+        return
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    if stop.is_set():
+        return
+    config = config or configuration(args)
+    validate_runtime(args)
     if args.max_ai_turns < 0:
         raise PlayError("--max-ai-turns must be nonnegative")
-    slots = ai_slots(args.mode, args.human_slot, MAPS_BY_ID[args.map].player_count)
+    slots = ai_slots(args.mode, args.human_slot, len(config.players))
     executable = shutil.which(args.pi_bin) if slots else None
     models = {
         slot: getattr(args, f"model_{slot.value[-1]}") or args.model or default_model()
@@ -591,13 +655,8 @@ async def run(args: argparse.Namespace) -> None:
             uvicorn.Config(app, log_level="warning", access_log=False, timeout_graceful_shutdown=5)
         )
         server_task = asyncio.create_task(server.serve(sockets=[http_socket]))
-        stop = asyncio.Event()
         loop = asyncio.get_running_loop()
-        signals = (signal.SIGINT, signal.SIGTERM)
-        previous_signals = {item: signal.getsignal(item) for item in signals}
-        for item in signals:
-            loop.add_signal_handler(item, stop.set)
-        tasks: list[asyncio.Task[None]] = []
+        tasks: list[asyncio.Task[None] | asyncio.Task[StateResponse]] = []
         failure: asyncio.Future[BaseException] = loop.create_future()
 
         async def setup_match() -> tuple[UUID, dict[PlayerSlot, str]]:
@@ -618,6 +677,8 @@ async def run(args: argparse.Namespace) -> None:
                     "Local server stopped during startup; check the emulator diagnostic"
                 )
             match_id, credentials = await setup_task
+            if on_ready is not None:
+                on_ready(match_id)
             launch.match_id = match_id
             for slot, token in credentials.items():
                 private_file(root / f"{slot.value}.token", token)
@@ -643,7 +704,7 @@ async def run(args: argparse.Namespace) -> None:
                 + "\n",
             )
             print(
-                f"Match {match_id} ready: {args.mode}, {args.map}\nClient: {base_url}/client/\nPrivate launch links (one use, five minutes): {root / 'views.json'}\nPress Ctrl-C to stop owned processes; checkpoints are retained.",
+                f"Match {match_id} ready: {args.mode}, {config.map_id}\nClient: {base_url}/client/\nPrivate launch links (one use, five minutes): {root / 'views.json'}\nPress Ctrl-C to stop owned processes; checkpoints are retained.",
                 flush=True,
             )
             if not args.no_browser:
@@ -683,26 +744,47 @@ async def run(args: argparse.Namespace) -> None:
                 )
                 task.add_done_callback(host_done)
                 tasks.append(task)
-            try:
-                await asyncio.wait(
-                    (stop_task, server_task, failure), return_when=asyncio.FIRST_COMPLETED
-                )
-                if failure.done():
-                    raise failure.result()
-                if server_task.done() and not stop.is_set():
-                    raise PlayError("Local server stopped unexpectedly")
-            finally:
-                stop_task.cancel()
-                await asyncio.gather(stop_task, return_exceptions=True)
+            waiters = (stop_task, server_task, failure)
+            result_task = None
+            if on_result is not None:
+                result_task = asyncio.create_task(wait_for_result(base_url, operator, match_id))
+                tasks.append(result_task)
+            await asyncio.wait(
+                (*waiters, result_task) if result_task is not None else waiters,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if result_task is not None and result_task.done():
+                assert on_result is not None
+                on_result(result_task.result())
+                return
+            if (
+                on_result is not None
+                and not server_task.done()
+                and (failure.done() or stop.is_set())
+            ):
+                # A terminal command may have committed just before a host exit or signal.
+                try:
+                    async with (
+                        asyncio.timeout(2),
+                        AsyncAW2Client(base_url, credential=operator) as operator_client,
+                    ):
+                        state = await operator_client.state(match_id)
+                except SDKError, TimeoutError:
+                    pass
+                else:
+                    if state.summary.lifecycle is MatchLifecycle.FINISHED:
+                        on_result(state)
+                        return
+            if failure.done():
+                raise failure.result()
+            if server_task.done() and not stop.is_set():
+                raise PlayError("Local server stopped unexpectedly")
         finally:
             setup_task.cancel()
             stop_task.cancel()
             await asyncio.gather(setup_task, stop_task, return_exceptions=True)
-            for item in signals:
-                loop.remove_signal_handler(item)
-                signal.signal(item, previous_signals[item])
-            for task in tasks:
-                task.cancel()
+            for owned_task in tasks:
+                owned_task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             app.state.match_controller.stop_event_streams()
             server.should_exit = True
