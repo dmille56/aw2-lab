@@ -606,6 +606,102 @@ def _turn_state(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["summary", "details", None])
+async def test_pi_cost_accumulates_across_turns_slots_and_retries(
+    tmp_path, monkeypatch, capsys, mode
+):
+    from aw2_lab.match_contract import MatchLifecycle
+
+    slot_1 = _turn_state(lifecycle=MatchLifecycle.PLAYABLE, active_slot=1)
+    slot_2 = _turn_state(lifecycle=MatchLifecycle.PLAYABLE, active_slot=2)
+    after_attempt = iter([slot_1, slot_2, slot_1, slot_2])
+    before_turn = iter([slot_1, slot_2, slot_1])
+
+    class Client:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def wait_for_turn(self, *args, **kwargs):
+            return next(before_turn)
+
+        async def state(self, *args):
+            return next(after_attempt)
+
+    def message(response_id, cost):
+        return {"role": "assistant", "responseId": response_id, "usage": {"cost": cost}}
+
+    def end(assistant):
+        return {"type": "message_end", "message": assistant}
+
+    first = message("one", {"total": 0.012345, "cacheRead": 0.001})
+    responses = iter(
+        [
+            [{"type": "message_update", "message": first}, end(first), end(first)],
+            [end(message("two", {"total": 0.003})), {"type": "turn_end", "message": first}],
+            [end(message("three", {"total": 0, "totalFromProvider": True}))],
+            [
+                end(message("four", {})),
+                end(message("five", {"total": 0, "totalFromProvider": False})),
+                end({"role": "toolResult", "usage": {"cost": {"total": 10}}}),
+            ],
+        ]
+    )
+
+    class Process:
+        returncode = None
+
+        async def wait(self):
+            self.returncode = 0
+            return 0
+
+    async def spawn(*args, stdout, **kwargs):
+        stdout.write(b"\n".join(json.dumps(event).encode() for event in next(responses)) + b"\n")
+        stdout.flush()
+        return Process()
+
+    monkeypatch.setattr(play, "AsyncAW2Client", lambda *args, **kwargs: Client())
+    monkeypatch.setattr(play.asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(tmp_path / "provider"))
+    budget = play.TurnBudget(1)
+    match_id = uuid4()
+    for turn, slot in enumerate((PlayerSlot.SLOT_1, PlayerSlot.SLOT_2, PlayerSlot.SLOT_1), 1):
+        budget.limit = turn
+        await play.ai_player(
+            slot=slot,
+            token="p" * 40,
+            match_id=match_id,
+            base_url="http://test",
+            run_dir=tmp_path,
+            model="test/model",
+            executable="pi",
+            thinking="low",
+            timeout=5,
+            budget=budget,
+            stop=asyncio.Event(),
+            log_mode=mode,
+        )
+
+    lines = [
+        line for line in capsys.readouterr().out.splitlines() if "Cost (estimated USD)" in line
+    ]
+    assert lines == (
+        [
+            "[AI 1 · Day 1 · Turn 1] Cost (estimated USD): turn $0.015345, match total $0.015345",
+            "[AI 2 · Day 1 · Turn 2] Cost (estimated USD): turn $0.000000, match total $0.015345",
+            (
+                "[AI 1 · Day 1 · Turn 3] Cost (estimated USD): turn unavailable, "
+                "match total $0.015345 (partial)"
+            ),
+        ]
+        if mode
+        else []
+    )
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("outcome", "expected_error", "continuation"),
     [

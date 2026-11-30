@@ -311,14 +311,15 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     Deterministic launcher tests cover both log modes, overlapping calls,
     retries, delayed log reads, missing events, and rounding to the turn total.
 
-*** TODO Report Pi inference cost at the end of each AI turn
+*** DONE Report Pi inference cost at the end of each AI turn
     In both =--ai-log= modes, show the estimated USD cost of the turn and
     the running total for the current match launch across all AI slots.
     Verify which Pi usage events report cost and count each response once,
     including responses from retries. Identify missing pricing or usage
     so a partial total is distinguishable from a zero-cost turn.
-    Verify accumulation across turns, retries, and two AI slots with
-    ROM-independent tests.
+    Read =usage.cost.total= from Pi's final assistant =message_end=
+    events. ROM-independent tests cover accumulation across turns, retries,
+    and two AI slots, as well as duplicate events and unavailable costs.
 
 *** IN-PROGRESS Keep the match running when a player acts immediately after an AI turn
     In the 2026-11-23 =aw2-lab play= session, Player 2's End Turn completed at

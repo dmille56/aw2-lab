@@ -9,7 +9,8 @@ import sys
 from collections import defaultdict, deque
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from decimal import Decimal
 from math import floor
 from pathlib import Path
 from time import monotonic
@@ -113,12 +114,47 @@ def _render_event(event: dict[str, Any], mode: LogMode, token: str) -> Iterator[
 
 
 @dataclass
+class InferenceCost:
+    usd: Decimal = Decimal(0)
+    reported: bool = False
+    incomplete: bool = False
+
+    def add(self, other: InferenceCost) -> None:
+        self.usd += other.usd
+        self.reported |= other.reported
+        self.incomplete |= other.incomplete
+
+    def record(self, message: dict[str, Any]) -> None:
+        usage = message.get("usage")
+        cost = usage.get("cost") if isinstance(usage, dict) else None
+        total = cost.get("total") if isinstance(cost, dict) else None
+        if isinstance(cost, dict) and type(total) in (int, float):
+            usd = Decimal(str(total))
+            # Pi can calculate zero from missing price metadata. A provider zero
+            # is distinguishable from that estimate.
+            if usd.is_finite() and (
+                usd > 0 or (usd == 0 and cost.get("totalFromProvider") is True)
+            ):
+                self.usd += usd
+                self.reported = True
+                return
+        self.incomplete = True
+
+    def display(self) -> str:
+        if not self.reported:
+            return "unavailable"
+        amount = "<$0.000001" if 0 < self.usd < Decimal("0.000001") else f"${self.usd:.6f}"
+        return f"{amount} (partial)" if self.incomplete else amount
+
+
+@dataclass
 class TurnTiming:
     pi_startup: float = 0
     model: float = 0
     tools: float = 0
     pi_other: float = 0
     state_check: float = 0
+    cost: InferenceCost = field(default_factory=InferenceCost)
 
     @contextmanager
     def measure_state_check(self) -> Iterator[None]:
@@ -151,7 +187,9 @@ class TurnTiming:
 
 
 @contextmanager
-def time_ai_turn(mode: LogMode | None, prefix: str) -> Iterator[TurnTiming | None]:
+def time_ai_turn(
+    mode: LogMode | None, prefix: str, *, match_cost: InferenceCost | None = None
+) -> Iterator[TurnTiming | None]:
     if mode is None:
         yield None
         return
@@ -162,6 +200,13 @@ def time_ai_turn(mode: LogMode | None, prefix: str) -> Iterator[TurnTiming | Non
     finally:
         elapsed = monotonic() - started
         print(f"{prefix} Timing: {timing.summary(elapsed)}", flush=True)
+        if match_cost is not None:
+            match_cost.add(timing.cost)
+            print(
+                f"{prefix} Cost (estimated USD): turn {timing.cost.display()}, "
+                f"match total {match_cost.display()}",
+                flush=True,
+            )
 
 
 def _covered_time(intervals: list[tuple[float, float]]) -> float:
@@ -186,6 +231,9 @@ class _AttemptLog:
         self.model_intervals: list[tuple[float, float]] = []
         self.message_start: float | None = None
         self.first_tool_start: float | None = None
+        self.cost = InferenceCost()
+        self.response_ids: set[str] = set()
+        self.response_pending = False
 
     @contextmanager
     def measure_process(self) -> Iterator[None]:
@@ -196,6 +244,8 @@ class _AttemptLog:
             self.process_bounds = (started, monotonic())
 
     def record_timing(self, timing: TurnTiming) -> None:
+        self.cost.incomplete |= self.response_pending or not self.cost.reported
+        timing.cost.add(self.cost)
         if self.process_bounds is None:
             return
         start, end = self.process_bounds
@@ -247,14 +297,24 @@ class _AttemptLog:
             self.first_activity = now
         if isinstance(message, dict) and message.get("role") == "assistant":
             if kind == "message_start":
+                self.cost.incomplete |= self.response_pending
+                self.response_pending = True
                 yield from self.finish_message()
                 self.message_start = now
                 return
-            if kind == "message_end" and self.message_start is not None:
-                yield from self.finish_message(
-                    now, tuple(_render_event(event, self.mode, self.token))
-                )
-                return
+            if kind == "message_end":
+                self.response_pending = False
+                response_id = message.get("responseId")
+                if not isinstance(response_id, str) or not response_id:
+                    self.cost.record(message)
+                elif response_id not in self.response_ids:
+                    self.response_ids.add(response_id)
+                    self.cost.record(message)
+                if self.message_start is not None:
+                    yield from self.finish_message(
+                        now, tuple(_render_event(event, self.mode, self.token))
+                    )
+                    return
         duration = None
         if isinstance(name, str):
             call_id = event.get("toolCallId")
@@ -292,6 +352,7 @@ async def _follow(
                     continue
                 complete = line.endswith(b"\n")
                 if discarding or len(line) > _MAX_RECORD:
+                    attempt.cost.incomplete = True
                     discarding = not complete
                 elif complete or ended.is_set():
                     for item in attempt.render(line):
@@ -303,6 +364,7 @@ async def _follow(
                 # A large backlog must not delay the launcher or match API.
                 await asyncio.sleep(0)
     except OSError:
+        attempt.cost.incomplete = True
         print(f"{prefix} Live log unavailable. Private log: {path}", flush=True)
 
 

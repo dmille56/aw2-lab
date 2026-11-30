@@ -14,7 +14,7 @@ import socket
 import webbrowser
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from importlib.resources import files
 from pathlib import Path
@@ -25,7 +25,13 @@ import uvicorn
 from pydantic import SecretStr
 
 from aw2_lab.ai_host import prepare_pi
-from aw2_lab.ai_turn_log import LogMode, color_ai_log_prefix, follow_ai_log, time_ai_turn
+from aw2_lab.ai_turn_log import (
+    InferenceCost,
+    LogMode,
+    color_ai_log_prefix,
+    follow_ai_log,
+    time_ai_turn,
+)
 from aw2_lab.api.app import create_app
 from aw2_lab.api.client_web import configure_client
 from aw2_lab.api_contract import (
@@ -308,6 +314,7 @@ class TurnBudget:
     limit: int
     started: int = 0
     completed: int = 0
+    cost: InferenceCost = field(default_factory=InferenceCost)
 
 
 FIRST_TURN_INSTRUCTION = (
@@ -417,7 +424,7 @@ async def ai_player(
             turn_prefix = f"{turn_label}]"
             if log_mode:
                 turn_prefix = color_ai_log_prefix(turn_prefix, own_slot)
-            with time_ai_turn(log_mode, turn_prefix) as timing:
+            with time_ai_turn(log_mode, turn_prefix, match_cost=budget.cost) as timing:
                 for attempt in range(1, attempts + 1):
                     if attempt == 1:
                         instruction = FIRST_TURN_INSTRUCTION

@@ -82,6 +82,11 @@ durations, and thinking text when the model provider exposes it to Pi.
 Pi event timings are estimates based on when the follower reads the log.
 Model time covers the observed assistant response, including its streamed
 output. Other Pi time includes gaps between events and time spent exiting.
+Both modes also show the estimated USD inference cost for the turn, including
+retries, and a running total across all AI players in this match launch.
+The cost line uses Pi's reported totals. Missing usage and zero estimates
+without a provider-reported total are treated as unknown. A total with both
+reported and unknown costs is labeled `partial`.
 Terminal prefixes are colored by player. Set `NO_COLOR` for plain text.
 Redirected output is always plain.
 Both modes keep the full private `slot_N/turn-N.jsonl` log in the run directory
