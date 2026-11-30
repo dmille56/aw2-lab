@@ -10,6 +10,7 @@ from collections import defaultdict, deque
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
+from math import floor
 from pathlib import Path
 from time import monotonic
 from typing import Any, Literal
@@ -113,8 +114,40 @@ def _render_event(event: dict[str, Any], mode: LogMode, token: str) -> Iterator[
 
 @dataclass
 class TurnTiming:
+    pi_startup: float = 0
+    model: float = 0
     tools: float = 0
-    thinking: float = 0
+    pi_other: float = 0
+    state_check: float = 0
+
+    @contextmanager
+    def measure_state_check(self) -> Iterator[None]:
+        started = monotonic()
+        try:
+            yield
+        finally:
+            self.state_check += monotonic() - started
+
+    def summary(self, elapsed: float) -> str:
+        phases = {
+            "Pi startup": self.pi_startup,
+            "model": self.model,
+            "tools": self.tools,
+            "Pi other": self.pi_other,
+            "state check": self.state_check,
+        }
+        phases = {"launcher": max(0, elapsed - sum(phases.values())), **phases}
+        total = round(elapsed * 100)
+        scaled = [seconds * 100 for seconds in phases.values()]
+        rounded = [floor(value) for value in scaled]
+        # Allocate leftover hundredths to the largest fractional parts.
+        order = sorted(range(len(scaled)), key=lambda i: scaled[i] - rounded[i], reverse=True)
+        for i in order[: total - sum(rounded)]:
+            rounded[i] += 1
+        return ", ".join(
+            [f"total {total / 100:.2f}s"]
+            + [f"{label} {value / 100:.2f}s" for label, value in zip(phases, rounded, strict=True)]
+        )
 
 
 @contextmanager
@@ -128,37 +161,76 @@ def time_ai_turn(mode: LogMode | None, prefix: str) -> Iterator[TurnTiming | Non
         yield timing
     finally:
         elapsed = monotonic() - started
-        print(
-            f"{prefix} Timing: total {elapsed:.2f}s, "
-            f"tools {timing.tools:.2f}s, thinking {timing.thinking:.2f}s",
-            flush=True,
-        )
+        print(f"{prefix} Timing: {timing.summary(elapsed)}", flush=True)
+
+
+def _covered_time(intervals: list[tuple[float, float]]) -> float:
+    """Measure the union of intervals, including concurrent calls only once."""
+    end = float("-inf")
+    covered = 0.0
+    for start, stop in sorted(intervals):
+        if stop > end:
+            covered += stop - max(start, end)
+            end = stop
+    return covered
 
 
 class _AttemptLog:
-    def __init__(self, mode: LogMode, token: str, timing: TurnTiming) -> None:
+    def __init__(self, mode: LogMode, token: str) -> None:
         self.mode = mode
         self.token = token
-        self.timing = timing
-        self.tools: defaultdict[str, deque[float]] = defaultdict(deque)
+        self.process_bounds: tuple[float, float] | None = None
+        self.first_activity: float | None = None
+        self.tool_starts: defaultdict[tuple[str, str], deque[float]] = defaultdict(deque)
+        self.tool_intervals: list[tuple[float, float]] = []
+        self.model_intervals: list[tuple[float, float]] = []
         self.message_start: float | None = None
-        self.message_end: float | None = None
         self.first_tool_start: float | None = None
-        self.thinking_lines: list[str] = []
 
-    def finish_message(self) -> Iterator[str]:
-        end = self.first_tool_start if self.first_tool_start is not None else self.message_end
+    @contextmanager
+    def measure_process(self) -> Iterator[None]:
+        started = monotonic()
+        try:
+            yield
+        finally:
+            self.process_bounds = (started, monotonic())
+
+    def record_timing(self, timing: TurnTiming) -> None:
+        if self.process_bounds is None:
+            return
+        start, end = self.process_bounds
+        if self.first_activity is None or self.first_activity >= end:
+            timing.pi_other += end - start
+            return
+        ready = max(start, self.first_activity)
+
+        def clip(intervals: list[tuple[float, float]]) -> list[tuple[float, float]]:
+            return [
+                (max(ready, begins), min(end, finishes))
+                for begins, finishes in intervals
+                if max(ready, begins) < min(end, finishes)
+            ]
+
+        tools = clip(self.tool_intervals)
+        busy = _covered_time(tools + clip(self.model_intervals))
+        tool_time = _covered_time(tools)
+        timing.pi_startup += ready - start
+        timing.tools += tool_time
+        timing.model += busy - tool_time
+        timing.pi_other += max(0, end - ready - busy)
+
+    def finish_message(
+        self, end: float | None = None, lines: tuple[str, ...] = ()
+    ) -> Iterator[str]:
+        if self.first_tool_start is not None:
+            end = self.first_tool_start if end is None else min(end, self.first_tool_start)
         if self.message_start is not None and end is not None:
             duration = end - self.message_start
-            self.timing.thinking += duration
+            self.model_intervals.append((self.message_start, end))
             if self.mode == "details":
-                if self.thinking_lines:
-                    for line in self.thinking_lines:
-                        yield f"{line} [{duration:.2f}s]"
-                else:
-                    yield f"Thinking: [{duration:.2f}s]"
-        self.message_start = self.message_end = self.first_tool_start = None
-        self.thinking_lines.clear()
+                for line in lines or ("Thinking:",):
+                    yield f"{line} [{duration:.2f}s]"
+        self.message_start = self.first_tool_start = None
 
     def render(self, line: bytes) -> Iterator[str]:
         event = _decode_event(line)
@@ -167,36 +239,36 @@ class _AttemptLog:
         kind = event.get("type")
         now = monotonic()
         message = event.get("message")
+        name = event.get("toolName")
+        is_tool = isinstance(name, str) and kind in ("tool_execution_start", "tool_execution_end")
+        if self.first_activity is None and (
+            is_tool or (isinstance(message, dict) and message.get("role") == "assistant")
+        ):
+            self.first_activity = now
         if isinstance(message, dict) and message.get("role") == "assistant":
             if kind == "message_start":
                 yield from self.finish_message()
                 self.message_start = now
                 return
             if kind == "message_end" and self.message_start is not None:
-                self.message_end = now
-                self.thinking_lines = list(_render_event(event, self.mode, self.token))
-                content = message.get("content")
-                has_tool = isinstance(content, list) and any(
-                    isinstance(block, dict) and block.get("type") == "toolCall" for block in content
+                yield from self.finish_message(
+                    now, tuple(_render_event(event, self.mode, self.token))
                 )
-                # Pi can publish the final message before it starts executing its tools.
-                if self.first_tool_start is not None or not has_tool:
-                    yield from self.finish_message()
                 return
-        name = event.get("toolName")
         duration = None
         if isinstance(name, str):
+            call_id = event.get("toolCallId")
+            key = ("id", call_id) if isinstance(call_id, str) else ("name", name)
             if kind == "tool_execution_start":
                 if self.message_start is not None and self.first_tool_start is None:
                     self.first_tool_start = now
-                    if self.message_end is not None:
-                        yield from self.finish_message()
-                self.tools[name].append(now)
-            elif kind == "tool_execution_end" and (starts := self.tools.get(name)):
-                duration = now - starts.popleft()
+                self.tool_starts[key].append(now)
+            elif kind == "tool_execution_end" and (starts := self.tool_starts.get(key)):
+                started = starts.popleft()
+                duration = now - started
                 if not starts:
-                    del self.tools[name]
-                self.timing.tools += duration
+                    del self.tool_starts[key]
+                self.tool_intervals.append((started, now))
         for index, item in enumerate(_render_event(event, self.mode, self.token)):
             yield f"{item} [{duration:.2f}s]" if index == 0 and duration is not None else item
 
@@ -243,15 +315,17 @@ async def follow_ai_log(
     prefix: str,
     token: str,
     timing: TurnTiming | None = None,
-) -> AsyncIterator[None]:
+) -> AsyncIterator[_AttemptLog | None]:
     if mode is None:
-        yield
+        yield None
         return
     ended = asyncio.Event()
-    attempt = _AttemptLog(mode, token, timing if timing is not None else TurnTiming())
+    attempt = _AttemptLog(mode, token)
     task = asyncio.create_task(_follow(path, offset, ended, prefix, attempt))
     try:
-        yield
+        yield attempt
     finally:
         ended.set()
         await task
+        if timing is not None:
+            attempt.record_timing(timing)

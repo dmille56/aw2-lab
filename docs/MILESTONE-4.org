@@ -302,6 +302,15 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     ROM-independent launcher tests verify tool finish lines, thinking timing
     with and without tool execution, and a single summary across retries.
 
+*** DONE Break down the full AI turn duration in =--ai-log=
+    A reported turn took 10.98s, with 2.83s in tools and 5.13s labeled
+    thinking. The remaining 3.02s had no label. Report launcher work, Pi
+    startup, model activity, tools, other Pi time, and the final state check.
+    The displayed durations must add up to the total in both log modes,
+    count overlapping calls once, and cover retries in a single summary.
+    Deterministic launcher tests cover both log modes, overlapping calls,
+    retries, delayed log reads, missing events, and rounding to the turn total.
+
 *** IN-PROGRESS Keep the match running when a player acts immediately after an AI turn
     In the 2026-11-23 =aw2-lab play= session, Player 2's End Turn completed at
     revision 298. Player 1 started Move & Capture while the AI host was

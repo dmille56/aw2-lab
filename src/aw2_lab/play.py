@@ -13,7 +13,7 @@ import signal
 import socket
 import webbrowser
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from importlib.resources import files
@@ -449,28 +449,34 @@ async def ai_player(
                             prefix=color_ai_log_prefix(prefix, own_slot) if log_mode else prefix,
                             token=token,
                             timing=timing,
-                        ):
-                            process = await asyncio.create_subprocess_exec(
-                                *base_command,
-                                instruction,
-                                env=env,
-                                cwd=directory,
-                                stdout=output,
-                                stderr=output,
-                                start_new_session=True,
-                            )
+                        ) as attempt_log:
+                            process = None
                             try:
-                                code = await asyncio.wait_for(process.wait(), timeout)
+                                with (
+                                    attempt_log.measure_process() if attempt_log else nullcontext()
+                                ):
+                                    process = await asyncio.create_subprocess_exec(
+                                        *base_command,
+                                        instruction,
+                                        env=env,
+                                        cwd=directory,
+                                        stdout=output,
+                                        stderr=output,
+                                        start_new_session=True,
+                                    )
+                                    code = await asyncio.wait_for(process.wait(), timeout)
                             except TimeoutError:
                                 raise PlayError(f"AI turn timed out; inspect {log}") from None
                             finally:
-                                await stop_process(process)
+                                if process is not None:
+                                    await stop_process(process)
                     if code:
                         raise PlayError(f"AI host exited with status {code}; inspect {log}")
                     try:
-                        state = await read_after_ai_attempt(
-                            player, match_id, day=day, slot=own_slot
-                        )
+                        with timing.measure_state_check() if timing else nullcontext():
+                            state = await read_after_ai_attempt(
+                                player, match_id, day=day, slot=own_slot
+                            )
                     except TimeoutError:
                         raise PlayError(
                             f"Match command did not settle after the AI returned; inspect {log}"

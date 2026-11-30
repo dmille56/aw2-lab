@@ -129,8 +129,9 @@ async def test_ai_log_follows_the_current_attempt_and_drains_final_partial_recor
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["summary", "details"])
 async def test_ai_log_times_thinking_and_same_name_tools_across_attempts(
-    tmp_path, monkeypatch, capsys
+    tmp_path, monkeypatch, mode
 ):
     path = tmp_path / "turn-1.jsonl"
     start = {"type": "message_start", "message": {"role": "assistant"}}
@@ -152,39 +153,102 @@ async def test_ai_log_times_thinking_and_same_name_tools_across_attempts(
     }
     monkeypatch.setattr(
         "aw2_lab.ai_turn_log.monotonic",
-        iter([0, 1, 2, 3, 4, 5, 7, 8, 10, 12, 13, 14, 16, 18]).__next__,
+        iter(
+            [0, 1, 2, 3, 4, 5, 7, 8, 10, 11, 12, 14, 16, 17, 18, 19, 20, 22, 24, 26, 29, 31]
+        ).__next__,
     )
+    lines = []
+    observed_call = asyncio.Event()
+
+    def capture(line, *, flush):
+        lines.append(line)
+        if line == "[Attempt 2] Calling get state" or (
+            line == "[Attempt 1] Calling get state" and lines.count(line) == 3
+        ):
+            observed_call.set()
+
+    monkeypatch.setattr("aw2_lab.ai_turn_log.print", capture, raising=False)
 
     def append(records):
         with path.open("ab") as stream:
             for event in records:
                 stream.write(json.dumps(event).encode() + b"\n")
 
-    with time_ai_turn("details", "[Turn]") as timing:
-        append([start, end_with_tool, call, call, result, result, call])
+    with time_ai_turn(mode, "[Turn]") as timing:
+        append(
+            [
+                start,
+                end_with_tool,
+                {**call, "toolCallId": "first"},
+                {**call, "toolCallId": "second"},
+                {**result, "toolCallId": "second"},
+                {**result, "toolCallId": "first"},
+                call,
+            ]
+        )
         async with follow_ai_log(
             path, offset=0, mode="details", prefix="[Attempt 1]", token="", timing=timing
-        ):
+        ) as attempt:
+            assert attempt is not None
+            with attempt.measure_process():
+                await asyncio.wait_for(observed_call.wait(), 3)
+        assert timing is not None
+        with timing.measure_state_check():
             pass
+        observed_call.clear()
         offset = path.stat().st_size
-        append([result, start, end, call, result])
+        append([result, start, end, call])
         async with follow_ai_log(
             path, offset=offset, mode="summary", prefix="[Attempt 2]", token="", timing=timing
-        ):
+        ) as attempt:
+            assert attempt is not None
+            with attempt.measure_process():
+                await asyncio.wait_for(observed_call.wait(), 3)
+            append([result])
+        with timing.measure_state_check():
             pass
 
-    assert capsys.readouterr().out.splitlines() == [
-        "[Attempt 1] Thinking: Check the board [2.00s]",
+    assert lines == [
+        "[Attempt 1] Thinking: Check the board [1.00s]",
         "[Attempt 1] Calling get state",
         "[Attempt 1] Calling get state",
         "[Attempt 1] Get state returned [2.00s]",
-        "[Attempt 1] Get state returned [3.00s]",
+        "[Attempt 1] Get state returned [4.00s]",
         "[Attempt 1] Calling get state",
         "[Attempt 2] Get state returned",
         "[Attempt 2] Calling get state",
-        "[Attempt 2] Get state returned [2.00s]",
-        "[Turn] Timing: total 18.00s, tools 7.00s, thinking 3.00s",
+        "[Attempt 2] Get state returned [4.00s]",
+        (
+            "[Turn] Timing: total 31.00s, launcher 10.00s, Pi startup 2.00s, model 2.00s, "
+            "tools 6.00s, Pi other 6.00s, state check 5.00s"
+        ),
     ]
+
+
+@pytest.mark.anyio
+async def test_ai_log_assigns_unobserved_process_time_and_rounds_to_total(
+    tmp_path, monkeypatch, capsys
+):
+    path = tmp_path / "turn-1.jsonl"
+    path.touch()
+    monkeypatch.setattr(
+        "aw2_lab.ai_turn_log.monotonic", iter([0, 0.002, 0.006, 0.006, 0.009, 0.012]).__next__
+    )
+    with time_ai_turn("summary", "[Turn]") as timing:
+        async with follow_ai_log(
+            path, offset=0, mode="summary", prefix="[Attempt]", token="", timing=timing
+        ) as attempt:
+            assert attempt is not None
+            with attempt.measure_process():
+                pass
+        assert timing is not None
+        with timing.measure_state_check():
+            pass
+    assert timing.pi_other == pytest.approx(0.004)
+    assert capsys.readouterr().out.strip() == (
+        "[Turn] Timing: total 0.01s, launcher 0.01s, Pi startup 0.00s, model 0.00s, "
+        "tools 0.00s, Pi other 0.00s, state check 0.00s"
+    )
 
 
 def test_configuration_and_invalid_combinations():

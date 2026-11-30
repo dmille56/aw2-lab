@@ -73,11 +73,15 @@ and shorter turn replies. The default profile is `standard`.
 
 Add `--ai-log` to an AI match to follow tool calls, outcomes, and durations
 in the launcher's terminal. Each event line identifies the AI player, game
-day, turn, and retry attempt. A turn summary shows total elapsed time and
-the combined tool and estimated thinking durations across attempts. Use
+day, turn, and retry attempt. The turn summary splits total elapsed time
+across all attempts into launcher work (including log drain), Pi startup,
+model activity, tool execution, other Pi time, and the final state checks.
+Concurrent tools count once in the summary. Use
 `--ai-log details` to include bounded tool arguments, results, thinking
 durations, and thinking text when the model provider exposes it to Pi.
-Event durations are estimated from when the follower reads the Pi log.
+Pi event timings are estimates based on when the follower reads the log.
+Model time covers the observed assistant response, including its streamed
+output. Other Pi time includes gaps between events and time spent exiting.
 Terminal prefixes are colored by player. Set `NO_COLOR` for plain text.
 Redirected output is always plain.
 Both modes keep the full private `slot_N/turn-N.jsonl` log in the run directory
