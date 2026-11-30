@@ -2219,6 +2219,17 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     Unit/browser checks cover context, updates, contrast, narrow layouts, and scale.
     Human visual acceptance remains pending.
 
+*** TODO Move temporary gameplay notices below the human client's board
+    Human feedback (2026-11-30): notices above the board shift the map as
+    they appear and disappear during play. Show move execution and paused
+    gameplay notices below the board, including while a command is pending
+    or its outcome is being confirmed. Keep the current-turn indicator
+    above the board and preserve existing status announcements.
+    Verify in desktop and stacked layouts that the notices stay readable
+    and that showing, changing, or clearing them does not move or resize
+    the board tiles. Play through successive moves and a pause to check
+    that the map stays steady.
+
 *** IN-PROGRESS Show a flashing low-ammo indicator over a unit's tile
     Human request (2026-11-23): Advance Wars 2 shows a flashing ammo icon over a
     unit that is low on ammunition. Give the human client the same on-board cue
