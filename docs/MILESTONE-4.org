@@ -812,17 +812,53 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     its tool replies. A new replay compares the initial variants with
     those replies available to all of them.
 
-*** TODO Add basic AW2 strategy guidance to the AI gameplay prompt
+*** DONE Add basic AW2 strategy guidance to the AI gameplay prompt
     Research beginner strategy for AW2 Versus online. Start with the
     [[https://www.nintendo.com/eu/media/downloads/games_8/emanuals/game_boy_advance_8/Manual_GameBoyAdvance_AdvanceWars2BlackHoleRising_EN_DE_FR_ES_IT.pdf][Nintendo AW2 manual]] for mechanics and the
     [[https://gamefaqs.gamespot.com/gba/589391-advance-wars-2-black-hole-rising/faqs/24525][AW2 tactics guide]] for practical play.
-    - [ ] Add a short section to the [[file:../src/aw2_lab/ai_prompt.md][shared AI gameplay prompt]]. Build on
+    - [X] Add a short section to the [[file:../src/aw2_lab/ai_prompt.md][shared AI gameplay prompt]]. Build on
       its opening Infantry tip with guidance on early property captures,
       protecting capturing units, choosing affordable counters, and checking
       enemy threat ranges before ending the turn.
-    - [ ] Compare the current and updated prompts on the same opening and
+    - [X] Compare the current and updated prompts on the same opening and
       midgame checkpoints. Hold the model and the MCP profile fixed and
       record capture progress, legal actions, completed turns, and token use.
+
+    The opt-in benchmark restores the same Bean Island opening and Day 4
+    checkpoints twice per prompt. It uses =openai/gpt-6-luna= with =medium=
+    thinking and the compact MCP profile throughout. The baseline removes
+    only the new Versus strategy section. The replay records capture-capable
+    purchases in the opening, capture progress in the midgame, and completed,
+    rejected, and rolled-back actions, voluntary turn completion, and tokens
+    on both checkpoints.
+
+    The authorized eight-turn comparison ran in headless mGBA. Opening
+    scores count capture-capable units produced. Day 4 scores report the
+    change in capture points at =(5,4)= and net combat HP on the internal
+    health scale. Completed actions include End Turn.
+
+    | Checkpoint | Repeat | Prompt   | Board score | Completed actions | Rejected | Rolled back | Ended turn | Input | Cached input | Output |
+    |------------+--------+----------+-------------+-------------------+----------+-------------+------------+-------+--------------+--------|
+    | Opening    |      1 | Baseline |           3 |                 5 |        0 |           0 | Yes        |    18 |        26941 |   1978 |
+    | Opening    |      1 | Strategy |           4 |                 5 |        0 |           0 | Yes        |    18 |        24301 |    747 |
+    | Opening    |      2 | Baseline |           3 |                 4 |        1 |           0 | Yes        |    21 |        30044 |   1584 |
+    | Opening    |      2 | Strategy |           4 |                 5 |        0 |           0 | Yes        |    18 |        24509 |    875 |
+    | Day 4      |      1 | Baseline |   +10 / +21 |                 6 |        0 |           0 | Yes        |    24 |        47579 |   1913 |
+    | Day 4      |      1 | Strategy |   +10 / +21 |                 7 |        0 |           0 | Yes        |    27 |        56762 |   1893 |
+    | Day 4      |      2 | Baseline |   +10 / +21 |                 7 |        0 |           0 | Yes        |    27 |        55748 |   1909 |
+    | Day 4      |      2 | Strategy |   +10 / +21 |                 7 |        0 |           0 | Yes        |    27 |        52585 |   1965 |
+
+    The strategy prompt produced one more capture-capable unit in each
+    opening and matched Day 4 capture and combat scores. Both prompts
+    finished all four turns voluntarily. Pi reported 90 uncached input
+    tokens for each prompt, with cached input falling from 160312 to 158157
+    and output falling from 7384 to 5480. These results cover two positions
+    on Bean Island, with two repeats per prompt.
+
+    With a supported =AW2_ROM_PATH= and authorized Pi provider access, run
+    =AW2_RUN_AI_STRATEGY_BENCHMARK=1 pytest -s tests/test_ai_mcp_benchmark.py::test_benchmark_ai_strategy_prompt=.
+    The benchmark writes measurements and private logs to its pytest
+    temporary directory.
 
 ** DONE Investigate APC actions failing during human play
    In the latest =aw2-lab play= session, on day 13 the APC could not move and

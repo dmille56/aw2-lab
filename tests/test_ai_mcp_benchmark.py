@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 from contextlib import asynccontextmanager
+from importlib.resources import files
 from pathlib import Path
 from secrets import token_urlsafe
 from time import perf_counter
@@ -14,6 +15,7 @@ from pydantic import SecretStr
 from test_mcp_live_acceptance import sdk_action, unit_identity
 from test_sdk_live_integration import coords, server
 
+from aw2_lab import play
 from aw2_lab.ai_host import COMPACT_AI_TOOLS, prepare_pi
 from aw2_lab.capture_rules import CAPTURE_UNIT_TYPES
 from aw2_lab.match_contract import (
@@ -200,6 +202,7 @@ async def read_metrics(log, admin, match_id):
         "rejected_actions": failures
         + sum(item.status is CommandStatus.REJECTED for item in statuses),
         "rolled_back_actions": sum(item.status is CommandStatus.ROLLED_BACK for item in statuses),
+        "completed_actions": sum(item.status is CommandStatus.COMPLETED for item in statuses),
         "voluntary_end_turn": any(
             item.command_id in end_turn_commands and item.status is CommandStatus.COMPLETED
             for item in statuses
@@ -371,6 +374,48 @@ def test_benchmark_ai_mcp_profiles(tmp_path):
                                 "scenario": scenario,
                                 "repeat": repeat,
                                 "profile": profile,
+                                **board_scores(scenario, before, after),
+                                **metrics,
+                            },
+                        )
+
+    asyncio.run(compare())
+
+
+@pytest.mark.skipif(
+    os.environ.get("AW2_RUN_AI_STRATEGY_BENCHMARK") != "1",
+    reason="opt in to eight paid Pi model turns and provide a supported ROM",
+)
+def test_benchmark_ai_strategy_prompt(tmp_path, monkeypatch):
+    prompt = files("aw2_lab").joinpath("ai_prompt.md").read_text()
+    before_strategy, strategy = prompt.split("## Versus strategy\n", 1)
+    _, after_strategy = strategy.split("\nChoose your own actions", 1)
+    baseline = before_strategy + "Choose your own actions" + after_strategy
+
+    def prepare_baseline(*args, **kwargs):
+        return prepare_pi(*args, **(kwargs | {"prompt": baseline}))
+
+    async def compare():
+        async with benchmark_match(tmp_path) as (admin, red, blue, opening, host):
+            _, midgame = await prepare_midgame(red, blue, admin, host[0])
+            for scenario, checkpoint in (("opening", opening), ("midgame", midgame)):
+                for repeat, order in enumerate(
+                    (("baseline", "strategy"), ("strategy", "baseline")), start=1
+                ):
+                    for variant in order:
+                        run = tmp_path / f"{scenario}-{repeat}-{variant}"
+                        with monkeypatch.context() as patch:
+                            if variant == "baseline":
+                                patch.setattr(play, "prepare_pi", prepare_baseline)
+                            before, after, metrics = await replay_turn(
+                                admin, host, checkpoint, run, profile="compact"
+                            )
+                        record_result(
+                            tmp_path,
+                            {
+                                "scenario": scenario,
+                                "repeat": repeat,
+                                "variant": variant,
                                 **board_scores(scenario, before, after),
                                 **metrics,
                             },

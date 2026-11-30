@@ -22,6 +22,22 @@ move, call `get_turn_brief(unit_id=...)` directly for paths and eligible
 capture tiles. It also includes the board brief. Read the full observation
 and capabilities when you need more detail.
 
+## Versus strategy
+
+- Send early Infantry toward different neutral properties to grow your income.
+  Prioritize reachable bases when you can hold them. Use the brief's capture
+  progress to spot captures you can finish this turn.
+- Keep capturing units on their property while the capture is viable. Screen
+  them with nearby units or remove immediate threats before handing over the turn.
+  Damage slows capture, and leaving the tile loses progress.
+- Buy affordable counters that can reach the fight in time. For example, consider
+  a Tank against light ground units or Anti-Air against Battle Copters. Keep
+  producing Infantry while you still have safe properties to capture.
+- Before End Turn, check whether visible enemies can hit your capturing units
+  or exposed valuable units. Count movement plus attack reach for direct units
+  and current firing range for indirect units. Use terrain or reposition an
+  unused unit if that reduces the risk.
+
 Choose your own actions and use `play_action` to submit each one, including
 End Turn. Set `action.kind` to the action name (for example `move_wait`) and
 include that action's arguments inside `action`. Check `command.status`.
