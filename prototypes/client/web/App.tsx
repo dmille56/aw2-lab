@@ -418,6 +418,126 @@ export function App() {
             } as CSSProperties
           }
         >
+          <div className="board-column">
+            <MapPanel
+              onBoardWidthChange={setBoardWidth}
+              turnMode={
+                view.connected ? "live" : snapshot ? "snapshot" : "unavailable"
+              }
+              finished={finished}
+              outcome={outcome}
+              battle={battle}
+              selected={selected}
+              select={gameplay.inspectTile}
+              activate={gameplay.activate}
+              cancel={cancelBoardAction}
+              unloadSelectionNotice={
+                gameplay.draft.contextual &&
+                gameplay.draft.phase === "review" &&
+                gameplay.draft.kind === "unload" &&
+                gameplay.draft.unloadPassengerId
+                  ? gameplay.draft.notice
+                  : undefined
+              }
+              cancelAttackTarget={
+                gameplay.draft.contextual &&
+                gameplay.draft.phase === "target" &&
+                (gameplay.draft.kind === "attack" ||
+                  gameplay.draft.kind === "move_attack")
+                  ? cancelBoardAction
+                  : undefined
+              }
+              route={
+                gameplay.draft.boundary === gameplay.boundary &&
+                gameplay.draft.origin &&
+                gameplay.draft.phase !== "unit"
+                  ? [gameplay.draft.origin, ...gameplay.draft.path]
+                  : []
+              }
+              target={
+                gameplay.draft.boundary === gameplay.boundary
+                  ? gameplay.draft.target
+                  : null
+              }
+              dropTargets={
+                gameplay.draft.boundary === gameplay.boundary &&
+                gameplay.draft.phase === "review" &&
+                gameplay.draft.kind === "unload"
+                  ? gameplay.unloadTargets
+                  : new Set<string>()
+              }
+              selectedUnit={
+                gameplay.draft.boundary === gameplay.boundary
+                  ? gameplay.selectedUnit
+                  : null
+              }
+              selectedUnitKey={
+                gameplay.draft.boundary === gameplay.boundary &&
+                gameplay.selectedUnit
+                  ? gameplay.draft.unitId
+                  : null
+              }
+              plannedRoute={
+                gameplay.draft.boundary === gameplay.boundary &&
+                gameplay.draft.phase !== "unit"
+                  ? gameplay.draft.path
+                  : []
+              }
+              enemyTargets={
+                new Set(
+                  gameplay.attackableTargets.map(
+                    (unit) => `${unit.x},${unit.y}`,
+                  ),
+                )
+              }
+              actionTargets={
+                gameplay.draft.contextual && gameplay.draft.phase === "target"
+                  ? new Set(
+                      gameplay.draft.kind === "silo_launch"
+                        ? []
+                        : gameplay.targets.map((unit) => `${unit.x},${unit.y}`),
+                    )
+                  : undefined
+              }
+              dropSelections={Object.fromEntries(
+                gameplay.selectedTransportCargo.flatMap(({ id }, index) => {
+                  const point = gameplay.draft.dropDestinations[id];
+                  return point
+                    ? [[`${point.x},${point.y}`, `D${index + 1}`]]
+                    : [];
+                }),
+              )}
+              empty={empty}
+              yourSlot={yourSlot}
+            />
+            <ActionProgress view={view} />
+            {showBoardRecovery && (
+              <section className="card" aria-label="Gameplay recovery">
+                <p role="status">{gameplay.unavailable}</p>
+                {boardRecoveryError && <p role="alert">{boardRecoveryError}</p>}
+                <button type="button" onClick={recoverSession}>
+                  Recover session
+                </button>
+              </section>
+            )}
+            <ContextActions
+              model={gameplay}
+              view={view}
+              onSubmit={session.submitAction}
+            />
+            {finished && snapshot && (
+              <PostMatchSummary
+                snapshot={snapshot}
+                yourSlot={view.connected ? yourSlot : null}
+              />
+            )}
+            <CommandFeedback
+              view={view}
+              onRetry={session.retryUncertainAction}
+              onCheckStatus={session.checkCommandStatus}
+            />
+          </div>
+
           <div className="gameplay-sidebar">
             <section id="match" className="card" hidden={!snapshot}>
               <h2 id="match-title">
@@ -641,126 +761,6 @@ export function App() {
                 )}
               </div>
             </aside>
-          </div>
-
-          <div className="board-column">
-            <ActionProgress view={view} />
-            {showBoardRecovery && (
-              <section className="card" aria-label="Gameplay recovery">
-                <p role="status">{gameplay.unavailable}</p>
-                {boardRecoveryError && <p role="alert">{boardRecoveryError}</p>}
-                <button type="button" onClick={recoverSession}>
-                  Recover session
-                </button>
-              </section>
-            )}
-            <MapPanel
-              onBoardWidthChange={setBoardWidth}
-              turnMode={
-                view.connected ? "live" : snapshot ? "snapshot" : "unavailable"
-              }
-              finished={finished}
-              outcome={outcome}
-              battle={battle}
-              selected={selected}
-              select={gameplay.inspectTile}
-              activate={gameplay.activate}
-              cancel={cancelBoardAction}
-              unloadSelectionNotice={
-                gameplay.draft.contextual &&
-                gameplay.draft.phase === "review" &&
-                gameplay.draft.kind === "unload" &&
-                gameplay.draft.unloadPassengerId
-                  ? gameplay.draft.notice
-                  : undefined
-              }
-              cancelAttackTarget={
-                gameplay.draft.contextual &&
-                gameplay.draft.phase === "target" &&
-                (gameplay.draft.kind === "attack" ||
-                  gameplay.draft.kind === "move_attack")
-                  ? cancelBoardAction
-                  : undefined
-              }
-              route={
-                gameplay.draft.boundary === gameplay.boundary &&
-                gameplay.draft.origin &&
-                gameplay.draft.phase !== "unit"
-                  ? [gameplay.draft.origin, ...gameplay.draft.path]
-                  : []
-              }
-              target={
-                gameplay.draft.boundary === gameplay.boundary
-                  ? gameplay.draft.target
-                  : null
-              }
-              dropTargets={
-                gameplay.draft.boundary === gameplay.boundary &&
-                gameplay.draft.phase === "review" &&
-                gameplay.draft.kind === "unload"
-                  ? gameplay.unloadTargets
-                  : new Set<string>()
-              }
-              selectedUnit={
-                gameplay.draft.boundary === gameplay.boundary
-                  ? gameplay.selectedUnit
-                  : null
-              }
-              selectedUnitKey={
-                gameplay.draft.boundary === gameplay.boundary &&
-                gameplay.selectedUnit
-                  ? gameplay.draft.unitId
-                  : null
-              }
-              plannedRoute={
-                gameplay.draft.boundary === gameplay.boundary &&
-                gameplay.draft.phase !== "unit"
-                  ? gameplay.draft.path
-                  : []
-              }
-              enemyTargets={
-                new Set(
-                  gameplay.attackableTargets.map(
-                    (unit) => `${unit.x},${unit.y}`,
-                  ),
-                )
-              }
-              actionTargets={
-                gameplay.draft.contextual && gameplay.draft.phase === "target"
-                  ? new Set(
-                      gameplay.draft.kind === "silo_launch"
-                        ? []
-                        : gameplay.targets.map((unit) => `${unit.x},${unit.y}`),
-                    )
-                  : undefined
-              }
-              dropSelections={Object.fromEntries(
-                gameplay.selectedTransportCargo.flatMap(({ id }, index) => {
-                  const point = gameplay.draft.dropDestinations[id];
-                  return point
-                    ? [[`${point.x},${point.y}`, `D${index + 1}`]]
-                    : [];
-                }),
-              )}
-              empty={empty}
-              yourSlot={yourSlot}
-            />
-            <ContextActions
-              model={gameplay}
-              view={view}
-              onSubmit={session.submitAction}
-            />
-            {finished && snapshot && (
-              <PostMatchSummary
-                snapshot={snapshot}
-                yourSlot={view.connected ? yourSlot : null}
-              />
-            )}
-            <CommandFeedback
-              view={view}
-              onRetry={session.retryUncertainAction}
-              onCheckStatus={session.checkCommandStatus}
-            />
           </div>
           <PurchaseMenu
             model={gameplay}

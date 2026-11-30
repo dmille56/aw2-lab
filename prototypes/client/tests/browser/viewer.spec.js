@@ -1833,6 +1833,85 @@ test("keeps feedback by the board and blocks repeated input while a receipt is p
   await page.unroute("**/v1/matches/*/commands");
 });
 
+for (const width of [1280, 390]) {
+  test(`keeps the board steady while gameplay notices change at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 960 });
+    // Make both fixture units controllable so two moves can be made in one turn.
+    await page.route("**/v1/matches/*/state", async (route) => {
+      const response = await route.fetch();
+      const state = await response.json();
+      state.observation.game_state.battle.value.units[1].army_slot = 1;
+      await route.fulfill({ response, json: state });
+    });
+    await connect(page);
+    const tiles = page.locator("#board");
+    const progress = page.locator(".action-progress");
+    const recovery = page.getByRole("region", { name: "Gameplay recovery" });
+    const geometry = () =>
+      tiles.evaluate((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return { x: x + window.scrollX, y: y + window.scrollY, width, height };
+      });
+    const expectBelow = async (notice) => {
+      await expect(notice).toBeVisible();
+      const board = await tiles.boundingBox();
+      expect((await notice.boundingBox()).y).toBeGreaterThanOrEqual(
+        board.y + board.height,
+      );
+    };
+    const commandStatus = "**/v1/matches/*/commands/*";
+    for (const row of [0, 1]) {
+      let finish;
+      const released = new Promise((resolve) => {
+        finish = resolve;
+      });
+      let issuedRunning = false;
+      await page.route(commandStatus, async (route) => {
+        const response = await route.fetch();
+        if (!issuedRunning) {
+          issuedRunning = true;
+          const result = await response.json();
+          await route.fulfill({
+            json: { ...result, status: "running", resulting_revision: null },
+          });
+        } else {
+          await released;
+          await route.fulfill({ response });
+        }
+      });
+      try {
+        const tile = (x) =>
+          page.locator(`#board [data-x="${x}"][data-y="${row}"]`);
+        await tile(row).click();
+        await tile(1 - row).click();
+        const before = await geometry();
+        await page
+          .getByRole("button", { name: "Move & Wait", exact: true })
+          .click();
+        await expect(progress).toContainText("Executing Move & Wait");
+        await expect(recovery.getByRole("status")).toContainText(
+          "Gameplay is paused",
+        );
+        await expectBelow(progress);
+        await expectBelow(recovery);
+        expect(await geometry()).toEqual(before);
+        finish();
+        await expect(page.locator(".command-result")).toContainText(
+          "Command status: completed",
+        );
+        await expect(progress).toBeHidden();
+        await expect(recovery).toHaveCount(0);
+        expect(await geometry()).toEqual(before);
+      } finally {
+        finish();
+        await page.unroute(commandStatus);
+      }
+    }
+  });
+}
+
 test("distinguishes translucent movement, red attack coverage, and dashed enemy threats", async ({
   page,
 }) => {
@@ -3187,7 +3266,7 @@ for (const scale of [50, 100, 200])
       expect(status.x).toBeGreaterThanOrEqual(board.x + board.width);
       expect(Math.abs(status.y - board.y)).toBeLessThan(2);
     } else {
-      expect(status.y + status.height).toBeLessThanOrEqual(board.y);
+      expect(board.y + board.height).toBeLessThanOrEqual(status.y);
       expect(status.width).toBeGreaterThan(1200);
     }
     const controls = page.getByRole("group", { name: "Match controls" });
@@ -3212,7 +3291,9 @@ for (const scale of [50, 100, 200])
     await expect(page.locator(".map-panel")).toHaveCSS("padding-left", "4px");
     const narrowBoard = await page.locator(".board-column").boundingBox();
     const sidebar = await page.locator(".gameplay-sidebar").boundingBox();
-    expect(sidebar.y + sidebar.height).toBeLessThanOrEqual(narrowBoard.y + 1);
+    expect(narrowBoard.y + narrowBoard.height).toBeLessThanOrEqual(
+      sidebar.y + 1,
+    );
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
