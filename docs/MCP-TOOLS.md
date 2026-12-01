@@ -105,6 +105,20 @@ units in place and does not simulate kills, the enemy's multi-unit sequences,
 turn-start upkeep or replenishment, or new powers. Native AW2 resolves
 the submitted action. An empty list means the estimate found no threats.
 
+A unit-specific brief also lists `repair_tiles` for damaged units, including
+eligible owned tiles where the unit can move or stay. Repairs happen at the
+start of the owner's next turn, use funds, and also replenish fuel and ammo.
+The brief lists eligible tiles without estimating the bill.
+
+`load_options` lists paths for Infantry or Mechs to board a compatible APC
+owned by their slot. Compact rows are `[transport_id, path]`. For a loaded
+APC, `unload_options` lists compact rows of
+`[cargo_unit_id, carrier_tile, drop_tiles]`. Use the APC's path from
+`reachable_tiles`, or an empty path to unload in place. Choose one listed
+drop tile for `unload`. Refresh the brief after loading so the APC's options
+reflect its cargo and readiness. These planning fields require known movement
+rules and fog disabled.
+
 `wait_for_command` defaults to 30 seconds and permits 0 < timeout_seconds <= 60.
 It uses authorized match events, reserving the last 10% of its
 budget for an authorized final status read. Return shape is

@@ -24,6 +24,14 @@ turn. Submit `activate_normal_power` or `activate_super_power` through
 `play_action`, then plan from the new brief. Combat can charge the meter, so
 check again after attacks.
 
+Use a damaged unit's `repair_tiles` to weigh paid repairs against frontline
+tempo and occupying a production base. Use `load_options` to move Infantry
+or Mechs faster when an APC can deliver them to a useful tile. After loading,
+request the APC's brief and choose a carrier tile and drop tile from
+`unload_options`. In compact format these rows are `[transport_id, path]`
+and `[cargo_unit_id, carrier_tile, drop_tiles]`. Plan around the passenger
+acting again on its next turn.
+
 Before ending the turn, consider useful captures, attacks, moves, and
 affordable purchases. An empty ready_units list can still leave purchases
 available. On an opening turn with no units, consider buying Infantry at an

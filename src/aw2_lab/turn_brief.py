@@ -1,6 +1,6 @@
 """Player-specific planning data from one committed match observation."""
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import replace
 from heapq import heappop, heappush
 from typing import Literal
@@ -28,6 +28,7 @@ from aw2_lab.match_observation import ActionReadiness, IdentityStatus, has_unset
 from aw2_lab.production_rules import PRODUCTION_BY_TERRAIN
 from aw2_lab.rom_profile import AW2_US_REVISION_0
 from aw2_lab.state_model import BattleState, UnitState, ValueStatus, Weather
+from aw2_lab.transport_rules import can_carry, free_capacity
 
 
 class BriefUnit(ContractModel):
@@ -66,6 +67,17 @@ class EnemyReply(ContractModel):
     enemy_unit_ids: tuple[str, ...]
 
 
+class LoadOption(ContractModel):
+    transport_id: str
+    path: tuple[Coordinate, ...]
+
+
+class UnloadOption(ContractModel):
+    unit_id: str
+    carrier_tile: Coordinate
+    drop_tiles: tuple[Coordinate, ...]
+
+
 class TurnBrief(ContractModel):
     player_slot: PlayerSlot
     revision: Revision
@@ -81,6 +93,9 @@ class TurnBrief(ContractModel):
     movement_unit_id: str | None = None
     reachable_tiles: tuple[ReachableTile, ...] | None = None
     attack_options: tuple[AttackOption, ...] | None = None
+    repair_tiles: tuple[Coordinate, ...] | None = None
+    load_options: tuple[LoadOption, ...] | None = None
+    unload_options: tuple[UnloadOption, ...] | None = None
     enemy_replies: tuple[EnemyReply, ...] | None = None
 
 
@@ -120,6 +135,9 @@ class CompactTurnBrief(ContractModel):
     movement_unit_id: str | None = None
     reachable_tiles: tuple[MovementRow, ...] | None = None
     capture_in_progress: tuple[CaptureProgress, ...] | None = None
+    repair_tiles: tuple[TilePair, ...] | None = None
+    load_options: tuple[tuple[str, tuple[TilePair, ...]], ...] | None = None
+    unload_options: tuple[tuple[str, TilePair, tuple[TilePair, ...]], ...] | None = None
     attack_options: tuple[tuple[str, TilePair, TilePair, bool], ...] | None = None
     enemy_replies: tuple[tuple[TilePair, tuple[str, ...]], ...] | None = None
 
@@ -206,6 +224,29 @@ def compact_turn_brief(brief: TurnBrief, *, state: StateResponse | None = None) 
             for (facility, menu), tiles in facilities.items()
         ),
         movement_unit_id=brief.movement_unit_id,
+        repair_tiles=(
+            tuple(map(tile_pair, brief.repair_tiles)) if brief.repair_tiles is not None else None
+        ),
+        load_options=(
+            tuple(
+                (option.transport_id, tuple(map(tile_pair, option.path)))
+                for option in brief.load_options
+            )
+            if brief.load_options is not None
+            else None
+        ),
+        unload_options=(
+            tuple(
+                (
+                    option.unit_id,
+                    tile_pair(option.carrier_tile),
+                    tuple(map(tile_pair, option.drop_tiles)),
+                )
+                for option in brief.unload_options
+            )
+            if brief.unload_options is not None
+            else None
+        ),
         attack_options=(
             tuple(
                 (
@@ -326,14 +367,28 @@ def build_turn_brief(
         and unit.reference in identities
         and not unit.submerged
     )
-    reachable = (
-        _reachable_tiles(battle, selected, occupied, allied_slots)
-        if selected is not None and clear_visibility
-        else None
-    )
-    attacks = replies = None
-    if selected is not None and reachable is not None:
-        attacks, replies = _tactics(battle, selected, reachable, enemies, identities, allied_slots)
+    reachable = attacks = replies = repairs = loads = unloads = None
+    if selected is not None and clear_visibility:
+        carriers = {
+            tile: identities[unit.reference]
+            for tile, unit in occupied.items()
+            if unit.army_slot == slot_number
+            and unit.unit_type == 7
+            and unit.reference in identities
+            and can_carry(unit.unit_type, selected.unit_type)
+            and free_capacity(unit)
+        }
+        routes = _reachable_tiles(battle, selected, occupied, allied_slots, carriers)
+        if routes is not None:
+            reachable, loads = routes
+            attacks, replies = _tactics(
+                battle, selected, reachable, enemies, identities, allied_slots
+            )
+            destinations = dict.fromkeys(
+                ((selected.x, selected.y), *((move.tile.x, move.tile.y) for move in reachable))
+            )
+            repairs = _repair_tiles(battle, selected, destinations)
+            unloads = _apc_unload_options(battle, selected, destinations, occupied, identities)
     return brief.model_copy(
         update={
             "turn_ready": True,
@@ -351,6 +406,9 @@ def build_turn_brief(
             "empty_facilities": tuple(facilities),
             "reachable_tiles": reachable,
             "attack_options": attacks,
+            "repair_tiles": repairs,
+            "load_options": loads,
+            "unload_options": unloads,
             "enemy_replies": replies,
         }
     )
@@ -361,7 +419,8 @@ def _reachable_tiles(
     unit: UnitState,
     occupied: dict[tuple[int, int], UnitState],
     allied_slots: set[int],
-) -> tuple[ReachableTile, ...] | None:
+    carriers: dict[TilePair, str],
+) -> tuple[tuple[ReachableTile, ...], tuple[LoadOption, ...]] | None:
     """Find minimum-cost paths under the observed weather and CO rules."""
     profile = UNIT_PROFILES.get(unit.unit_type)
     context = observed_rule_context(battle, unit.army_slot)
@@ -383,15 +442,87 @@ def _reachable_tiles(
         and prop.owner_slot not in allied_slots
     }
     start = (unit.x, unit.y)
+    moves = []
+    loads = []
+    for tile, steps in _paths(start, limit, terrain, occupied, allied_slots, carriers):
+        path = tuple(Coordinate(x=x, y=y) for x, y in steps)
+        if tile in carriers:
+            loads.append(LoadOption(transport_id=carriers[tile], path=path))
+        elif tile != start or tile in capture_tiles:
+            moves.append(
+                ReachableTile(
+                    tile=Coordinate(x=tile[0], y=tile[1]),
+                    path=path,
+                    can_capture=tile in capture_tiles,
+                )
+            )
+    return tuple(moves), tuple(loads)
+
+
+def _repair_tiles(
+    battle: BattleState, unit: UnitState, destinations: Collection[TilePair]
+) -> tuple[Coordinate, ...]:
+    if unit.internal_health >= 100:
+        return ()
+    movement = UNIT_PROFILES[unit.unit_type].movement_type
+    service_terrain: tuple[int, ...]
+    if movement is MovementType.AIR:
+        service_terrain = (10,)  # Airport
+    elif movement in (MovementType.SHIP, MovementType.LANDER):
+        service_terrain = (11,)  # Port
+    else:
+        service_terrain = (6, 8, 14)  # City, HQ, Base
     return tuple(
-        ReachableTile(
-            tile=Coordinate(x=tile[0], y=tile[1]),
-            path=tuple(Coordinate(x=x, y=y) for x, y in path),
-            can_capture=tile in capture_tiles,
-        )
-        for tile, path in _paths(start, limit, terrain, occupied, allied_slots)
-        if tile != start or tile in capture_tiles
+        Coordinate(x=prop.x, y=prop.y)
+        for prop in battle.properties
+        if prop.owner_slot == unit.army_slot
+        and prop.terrain_class in service_terrain
+        and (prop.x, prop.y) in destinations
     )
+
+
+def _apc_unload_options(
+    battle: BattleState,
+    carrier: UnitState,
+    destinations: Collection[TilePair],
+    occupied: dict[TilePair, UnitState],
+    identities: dict[int, str],
+) -> tuple[UnloadOption, ...]:
+    if carrier.unit_type != 7 or len(carrier.cargo_references) != 1:
+        return ()
+    (reference,) = carrier.cargo_references
+    cargo = next((unit for unit in battle.units if unit.reference == reference), None)
+    if (
+        cargo is None
+        or not cargo.embarked
+        or cargo.army_slot != carrier.army_slot
+        or not can_carry(carrier.unit_type, cargo.unit_type)
+        or reference not in identities
+    ):
+        return ()
+    context = observed_rule_context(battle, carrier.army_slot)
+    weather = battle.weather.value
+    assert context is not None and weather is not None
+    terrain = _movement_costs(
+        battle, UNIT_PROFILES[cargo.unit_type].movement_type, weather, context
+    )
+    options = []
+    for x, y in destinations:
+        drops = tuple(
+            Coordinate(x=tile[0], y=tile[1])
+            for tile in _neighbors((x, y))
+            if terrain.get(tile) is not None
+            and (tile not in occupied or tile == (carrier.x, carrier.y))
+        )
+        if drops:
+            options.append(
+                UnloadOption(
+                    unit_id=identities[reference],
+                    carrier_tile=Coordinate(x=x, y=y),
+                    drop_tiles=drops,
+                )
+            )
+    return tuple(options)
 
 
 def _movement_costs(
@@ -410,6 +541,7 @@ def _paths(
     terrain: dict[TilePair, int | None],
     occupied: dict[TilePair, UnitState],
     allied_slots: set[int],
+    occupied_destinations: Collection[TilePair] = (),
 ) -> Iterator[tuple[TilePair, tuple[TilePair, ...]]]:
     best = {start: 0}
     queue: list[tuple[int, TilePair, tuple[TilePair, ...]]] = [(0, start, ())]
@@ -417,10 +549,9 @@ def _paths(
         cost, tile, path = heappop(queue)
         if cost != best[tile]:
             continue
-        if tile not in occupied or tile == start:
+        if tile not in occupied or tile == start or tile in occupied_destinations:
             yield tile, path
-        x, y = tile
-        for neighbor in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+        for neighbor in _neighbors(tile):
             step_cost = terrain.get(neighbor)
             if step_cost is None:
                 continue
@@ -431,6 +562,11 @@ def _paths(
             if new_cost <= limit and new_cost < best.get(neighbor, limit + 1):
                 best[neighbor] = new_cost
                 heappush(queue, (new_cost, neighbor, (*path, neighbor)))
+
+
+def _neighbors(tile: TilePair) -> tuple[TilePair, ...]:
+    x, y = tile
+    return (x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)
 
 
 def _distance(origin: TilePair, target: TilePair) -> int:

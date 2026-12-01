@@ -261,6 +261,29 @@ async def test_turn_brief_binds_read_only_choices_to_the_authenticated_slot(
         safe_plan = build_turn_brief(with_battle(fully_screened), PlayerSlot.SLOT_1, unit_id="1")
         assert safe_plan.enemy_replies == ()
 
+        damaged = replace(battle.units[0], internal_health=61)
+        apc = replace(screen, unit_type=7, used_this_turn=True)
+        support_battle = replace(battle, units=(damaged, opposing, apc))
+        support = compact_turn_brief(
+            build_turn_brief(with_battle(support_battle), PlayerSlot.SLOT_1, unit_id="1")
+        )
+        assert support.repair_tiles == ((0, 0), (0, 1))
+        assert support.load_options == (("999", ((1, 0),)),)
+        assert support.reachable_tiles is not None
+        assert all(tile != (1, 0) for tile, _, _ in support.reachable_tiles)
+
+        loaded_apc = replace(apc, used_this_turn=False, fuel=1, cargo_references=(own.reference,))
+        loaded_battle = replace(
+            support_battle, units=(replace(damaged, embarked=True), opposing, loaded_apc)
+        )
+        unloading = compact_turn_brief(
+            build_turn_brief(with_battle(loaded_battle), PlayerSlot.SLOT_1, unit_id="999")
+        )
+        assert unloading.unload_options == (
+            ("1", (1, 0), ((0, 0),)),
+            ("1", (0, 0), ((1, 0), (0, 1))),
+        )
+
         second_facility = facility.model_copy(update={"tile": Coordinate(x=4, y=5)})
         grouped = compact_turn_brief(
             planned.model_copy(update={"empty_facilities": (facility, second_facility)})
@@ -303,6 +326,7 @@ async def test_turn_brief_binds_read_only_choices_to_the_authenticated_slot(
         compact_fog = compact_turn_brief(obscured).model_dump(mode="json", exclude_none=True)
         assert compact_fog["opposing_targets"] == [] and "reachable_tiles" not in compact_fog
         assert "attack_options" not in compact_fog and "enemy_replies" not in compact_fog
+        assert {"repair_tiles", "load_options", "unload_options"}.isdisjoint(compact_fog)
         empty_move = compact_turn_brief(
             obscured.model_copy(update={"reachable_tiles": (), "ready_units": ()})
         ).model_dump(mode="json", exclude_none=True)
