@@ -543,12 +543,19 @@ async def test_ai_turn_scheduling_follows_authoritative_state_and_cleans_up(
 
     async def spawn(*args, **kwargs):
         called.append((args, kwargs))
+        if outcome == "timeout":
+            kwargs["stdout"].write(
+                b'{"type":"message_end","message":{"role":"assistant","usage":{"cost":{"total":0.02}}}}\n'
+                b'{"type":"message_start","message":{"role":"assistant"}}\n'
+            )
+            kwargs["stdout"].flush()
         return Process()
 
     monkeypatch.setattr(play.asyncio, "create_subprocess_exec", spawn)
     cleanup = AsyncMock()
     monkeypatch.setattr(play, "stop_process", cleanup)
     stop = asyncio.Event()
+    costs = Mock()
     run = play.ai_player(
         slot=PlayerSlot.SLOT_1,
         token="p" * 40,
@@ -562,6 +569,7 @@ async def test_ai_turn_scheduling_follows_authoritative_state_and_cleans_up(
         budget=play.TurnBudget(1),
         stop=stop,
         attempts=1,
+        on_ai_cost=costs,
     )
     if outcome in {"ended", "next_player_running", "next_day_running", "own_command_settles"}:
         await run
@@ -574,6 +582,10 @@ async def test_ai_turn_scheduling_follows_authoritative_state_and_cleans_up(
         with pytest.raises(play.PlayError):
             await run
     cleanup.assert_awaited_once()
+    if outcome == "timeout":
+        slot, cost = costs.call_args.args
+        assert slot is PlayerSlot.SLOT_1
+        assert cost.display() == "$0.020000 (partial)"
     command, options = called[0]
     assert "--print" in command and "--session-id" in command
     assert "p" * 40 not in " ".join(command)
@@ -667,6 +679,7 @@ async def test_pi_cost_accumulates_across_turns_slots_and_retries(
     monkeypatch.setenv("PI_CODING_AGENT_DIR", str(tmp_path / "provider"))
     budget = play.TurnBudget(1)
     match_id = uuid4()
+    costs = Mock()
     for turn, slot in enumerate((PlayerSlot.SLOT_1, PlayerSlot.SLOT_2, PlayerSlot.SLOT_1), 1):
         budget.limit = turn
         await play.ai_player(
@@ -682,7 +695,11 @@ async def test_pi_cost_accumulates_across_turns_slots_and_retries(
             budget=budget,
             stop=asyncio.Event(),
             log_mode=mode,
+            on_ai_cost=costs,
         )
+        recorded_slot, cost = costs.call_args.args
+        assert recorded_slot is slot
+        assert cost.display() == ("$0.015345", "$0.000000", "unavailable")[turn - 1]
 
     lines = [
         line for line in capsys.readouterr().out.splitlines() if "Cost (estimated USD)" in line

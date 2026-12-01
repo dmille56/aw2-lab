@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 from collections import Counter
+from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -12,6 +13,7 @@ import pytest
 from pydantic import ValidationError
 
 from aw2_lab import play, tournament
+from aw2_lab.ai_turn_log import InferenceCost
 from aw2_lab.match_contract import (
     CommandStatus,
     EndTurnAction,
@@ -200,15 +202,21 @@ async def test_failure_and_interrupt_resume_only_unscored_games(tmp_path, capsys
     stop = asyncio.Event()
     played = []
 
-    async def play_game(game, directory, ready, record):
+    async def play_game(game, directory, ready, record, record_cost):
         match_id = uuid4()
         ready(match_id)
         played.append((game.id, directory.name, match_id))
+        if game is bracket.games[0]:
+            record_cost(PlayerSlot.SLOT_1, InferenceCost(Decimal("0.01"), reported=True))
         if len(played) == 2:
+            record_cost(PlayerSlot.SLOT_1, InferenceCost(Decimal("0.02"), reported=True))
             raise play.PlayError("model host failed")
         if len(played) == 3:
+            record_cost(PlayerSlot.SLOT_2, InferenceCost(incomplete=True))
             stop.set()
             return
+        if len(played) == 4:
+            record_cost(PlayerSlot.SLOT_2, InferenceCost(Decimal("0.03"), reported=True))
         record(tournament.GameResult(match_id=match_id, outcome="slot_1"))
 
     with pytest.raises(play.PlayError, match="model host failed"):
@@ -217,6 +225,7 @@ async def test_failure_and_interrupt_resume_only_unscored_games(tmp_path, capsys
     assert paused.status == "paused"
     assert paused.games[0].result.match_id == played[0][2]
     assert paused.games[1].attempts[0].status == "failed"
+    assert paused.inference_costs().total.display() == "$0.030000"
     await tournament.run_tournament(tmp_path, paused, play_game, stop)
     assert paused.games[1].attempts[1].status == "interrupted"
 
@@ -233,6 +242,12 @@ async def test_failure_and_interrupt_resume_only_unscored_games(tmp_path, capsys
     assert len({game_id for game_id, _, _ in played}) == 20
     assert sum(row.wins + row.draws + row.losses for row in resumed.ratings()) == 40
     report = json.loads((tmp_path / tournament.REPORT_NAME).read_text())
+    game = resumed.games[1]
+    costs = resumed.inference_costs()
+    assert costs.games[game.id].display() == "$0.050000 (partial)"
+    assert costs.models[game.slot_2].display() == "$0.030000 (partial)"
+    assert costs.total.display() == "$0.060000 (partial)"
+    assert report["costs"]["total"] == {"usd": "0.06", "reported": True, "incomplete": True}
     assert set(report["podium"]) == {"first", "second", "third"}
     assert len(report["ratings"]) == 8
     assert (tmp_path / tournament.REPORT_NAME).stat().st_mode & 0o077 == 0
@@ -246,7 +261,8 @@ async def test_failure_and_interrupt_resume_only_unscored_games(tmp_path, capsys
 async def test_timeout_never_awards_a_game(tmp_path):
     bracket = event(game_timeout=0.01)
 
-    async def stall(game, directory, ready, record):
+    async def stall(game, directory, ready, record, record_cost):
+        record_cost(PlayerSlot.SLOT_1, InferenceCost(Decimal("0.03"), True, True))
         await asyncio.Event().wait()
 
     with pytest.raises(tournament.TournamentError, match="Game timed out"):
@@ -254,12 +270,26 @@ async def test_timeout_never_awards_a_game(tmp_path):
     paused = tournament.read_report(tmp_path)
     assert paused.status == "paused"
     assert paused.games[0].attempts[0].status == "timed_out"
+    assert paused.inference_costs().total.display() == "$0.030000 (partial)"
     assert all(row.elo == 1500 for row in paused.ratings())
 
 
 def test_status_is_read_only_and_runner_lock_is_exclusive(tmp_path, capsys):
     bracket = event()
+    game = bracket.games[0]
+    game.attempts.append(tournament.Attempt(directory="old", status="interrupted"))
+    game.attempts.append(
+        tournament.Attempt(
+            directory="running",
+            costs={PlayerSlot.SLOT_1: InferenceCost(Decimal("0.01"), reported=True)},
+        )
+    )
     tournament.write_report(tmp_path, bracket)
+    report_path = tmp_path / tournament.REPORT_NAME
+    report = json.loads(report_path.read_text())
+    report["games"][0]["attempts"][0].pop("costs")
+    report_path.write_text(json.dumps(report))
+    before_status = report_path.read_bytes()
     with tournament.lock_run(tmp_path):
         with (
             pytest.raises(tournament.TournamentError, match="Another runner"),
@@ -267,7 +297,12 @@ def test_status_is_read_only_and_runner_lock_is_exclusive(tmp_path, capsys):
         ):
             pytest.fail("the second runner acquired the lock")
         tournament.main(["status", str(tmp_path)])
-    assert "0/14 games" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "0/14 games" in output
+    assert "Tournament inference cost (estimated USD) · $0.010000 (partial)" in output
+    assert f"Model {game.slot_2} · unavailable" in output
+    assert f"Game {game.id} · $0.010000 (partial)" in output
+    assert report_path.read_bytes() == before_status
 
 
 def test_cli_run_and_resume_reuse_saved_match_and_ai_settings(tmp_path, monkeypatch):
@@ -276,12 +311,20 @@ def test_cli_run_and_resume_reuse_saved_match_and_ai_settings(tmp_path, monkeypa
     run_directory = tmp_path / "tournament"
     calls = []
 
-    async def scripted_match(args, *, config, stop, on_ready, on_result):
+    async def scripted_match(args, *, config, stop, on_ready, on_result, on_ai_cost):
         calls.append((args.run_dir.name, args.model_1, args.model_2))
         assert args.thinking == "low" and args.ai_mcp_profile == "compact"
         assert args.no_browser and config.rules.day_limit == 9
         match_id = uuid4()
         on_ready(match_id)
+        on_ai_cost(PlayerSlot.SLOT_1, InferenceCost(Decimal("0.02"), True, True))
+        assert (
+            tournament.read_report(run_directory)
+            .inference_costs()
+            .games[args.run_dir.parent.name]
+            .display()
+            == "$0.020000 (partial)"
+        )
         on_result(
             SimpleNamespace(
                 settled=True,
@@ -297,6 +340,7 @@ def test_cli_run_and_resume_reuse_saved_match_and_ai_settings(tmp_path, monkeypa
                 ),
             )
         )
+        on_ai_cost(PlayerSlot.SLOT_1, InferenceCost(Decimal("0.03"), reported=True))
         if len(calls) == 1:
             stop.set()
 
@@ -320,6 +364,7 @@ def test_cli_run_and_resume_reuse_saved_match_and_ai_settings(tmp_path, monkeypa
     tournament.main(["resume", str(run_directory)])
     bracket = tournament.read_report(run_directory)
     assert bracket.completed
+    assert bracket.inference_costs().total.display() == "$0.420000"
     assert calls == [("attempt-1", game.slot_1, game.slot_2) for game in bracket.games]
 
 

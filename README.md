@@ -144,6 +144,14 @@ to `$XDG_STATE_HOME/aw2-lab/tournaments/` (normally
 `tournament.json` holds the schedule and results. Each game attempt keeps
 its own logs, checkpoints, and private view credentials.
 
+Run `aw2-lab tournament status /path/to/run` during or after a tournament to
+see estimated USD inference costs for each started game, each model, and the
+whole tournament. These totals are saved in `tournament.json` as Pi reports
+usage, with or without `--ai-log`. They include retries and prior attempts
+when you resume. A total is partial when some costs are missing and unavailable
+when none are known, including subscription usage when Pi supplies no price.
+Attempts recorded before cost tracking was added are treated as missing cost data.
+
 Ctrl-C, a host or emulator error, a timeout, or an unverified AW2 result pauses
 the run. `resume` starts the first unscored game over and preserves previous
 attempts and scores. The game timeout defaults to four hours and can be set

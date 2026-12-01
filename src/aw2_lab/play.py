@@ -371,6 +371,7 @@ async def ai_player(
     log_mode: LogMode | None = None,
     mcp_profile: BriefFormat = "standard",
     render_initial_brief: Callable[[StateResponse, TurnBrief], str] | None = None,
+    on_ai_cost: Callable[[PlayerSlot, InferenceCost], None] | None = None,
 ) -> None:
     if attempts < 1:
         raise ValueError("AI turn attempts must be at least 1")
@@ -396,6 +397,17 @@ async def ai_player(
         "--session-id",
         str(match_id),
     ]
+    settled_cost = InferenceCost()
+
+    def report_cost(cost: InferenceCost, finished: bool) -> None:
+        assert on_ai_cost is not None
+        current = InferenceCost(incomplete=not finished)
+        current.add(settled_cost)
+        current.add(cost)
+        if finished:
+            settled_cost.add(cost)
+        on_ai_cost(slot, current)
+
     async with AsyncAW2Client(base_url, credential=token) as player:
         while not stop.is_set():
             try:
@@ -456,6 +468,7 @@ async def ai_player(
                             prefix=color_ai_log_prefix(prefix, own_slot) if log_mode else prefix,
                             token=token,
                             timing=timing,
+                            on_cost=report_cost if on_ai_cost is not None else None,
                         ) as attempt_log:
                             process = None
                             try:
@@ -604,11 +617,19 @@ async def run(
     stop: asyncio.Event | None = None,
     on_ready: Callable[[UUID], None] | None = None,
     on_result: Callable[[StateResponse], None] | None = None,
+    on_ai_cost: Callable[[PlayerSlot, InferenceCost], None] | None = None,
 ) -> None:
     if stop is None:
         stop = asyncio.Event()
         with stop_on_signals(stop):
-            await run(args, config=config, stop=stop, on_ready=on_ready, on_result=on_result)
+            await run(
+                args,
+                config=config,
+                stop=stop,
+                on_ready=on_ready,
+                on_result=on_result,
+                on_ai_cost=on_ai_cost,
+            )
         return
     logging.getLogger("httpx").setLevel(logging.WARNING)
     if stop.is_set():
@@ -753,6 +774,7 @@ async def run(
                         attempts=args.ai_turn_attempts,
                         log_mode=args.ai_log,
                         mcp_profile=args.ai_mcp_profile,
+                        on_ai_cost=on_ai_cost,
                     )
                 )
                 task.add_done_callback(host_done)

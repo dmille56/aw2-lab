@@ -7,7 +7,7 @@ import json
 import os
 import sys
 from collections import defaultdict, deque
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -221,9 +221,15 @@ def _covered_time(intervals: list[tuple[float, float]]) -> float:
 
 
 class _AttemptLog:
-    def __init__(self, mode: LogMode, token: str) -> None:
+    def __init__(
+        self,
+        mode: LogMode | None,
+        token: str,
+        on_cost: Callable[[InferenceCost, bool], None] | None,
+    ) -> None:
         self.mode = mode
         self.token = token
+        self.on_cost = on_cost
         self.process_bounds: tuple[float, float] | None = None
         self.first_activity: float | None = None
         self.tool_starts: defaultdict[tuple[str, str], deque[float]] = defaultdict(deque)
@@ -244,7 +250,6 @@ class _AttemptLog:
             self.process_bounds = (started, monotonic())
 
     def record_timing(self, timing: TurnTiming) -> None:
-        self.cost.incomplete |= self.response_pending or not self.cost.reported
         timing.cost.add(self.cost)
         if self.process_bounds is None:
             return
@@ -287,7 +292,7 @@ class _AttemptLog:
         if event is None:
             return
         kind = event.get("type")
-        now = monotonic()
+        now = monotonic() if self.mode is not None else 0
         message = event.get("message")
         name = event.get("toolName")
         is_tool = isinstance(name, str) and kind in ("tool_execution_start", "tool_execution_end")
@@ -305,16 +310,19 @@ class _AttemptLog:
             if kind == "message_end":
                 self.response_pending = False
                 response_id = message.get("responseId")
-                if not isinstance(response_id, str) or not response_id:
+                if not isinstance(response_id, str) or response_id not in self.response_ids:
+                    if isinstance(response_id, str) and response_id:
+                        self.response_ids.add(response_id)
                     self.cost.record(message)
-                elif response_id not in self.response_ids:
-                    self.response_ids.add(response_id)
-                    self.cost.record(message)
+                    if self.on_cost is not None:
+                        self.on_cost(self.cost, False)
                 if self.message_start is not None:
                     yield from self.finish_message(
-                        now, tuple(_render_event(event, self.mode, self.token))
+                        now, tuple(_render_event(event, self.mode, self.token)) if self.mode else ()
                     )
                     return
+        if self.mode is None:
+            return
         duration = None
         if isinstance(name, str):
             call_id = event.get("toolCallId")
@@ -365,7 +373,8 @@ async def _follow(
                 await asyncio.sleep(0)
     except OSError:
         attempt.cost.incomplete = True
-        print(f"{prefix} Live log unavailable. Private log: {path}", flush=True)
+        if attempt.mode is not None:
+            print(f"{prefix} Live log unavailable. Private log: {path}", flush=True)
 
 
 @asynccontextmanager
@@ -377,17 +386,23 @@ async def follow_ai_log(
     prefix: str,
     token: str,
     timing: TurnTiming | None = None,
+    on_cost: Callable[[InferenceCost, bool], None] | None = None,
 ) -> AsyncIterator[_AttemptLog | None]:
-    if mode is None:
+    if mode is None and on_cost is None:
         yield None
         return
     ended = asyncio.Event()
-    attempt = _AttemptLog(mode, token)
+    attempt = _AttemptLog(mode, token, on_cost)
+    if on_cost is not None:
+        on_cost(attempt.cost, False)
     task = asyncio.create_task(_follow(path, offset, ended, prefix, attempt))
     try:
         yield attempt
     finally:
         ended.set()
         await task
+        attempt.cost.incomplete |= attempt.response_pending or not attempt.cost.reported
         if timing is not None:
             attempt.record_timing(timing)
+        if on_cost is not None:
+            on_cost(attempt.cost, True)

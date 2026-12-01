@@ -284,7 +284,7 @@ and credential handling. Track this deferred investigation in
   live games available in the existing read-only viewer. Save completed results
   so an interrupted tournament can resume at the first unfinished game. See
   the [tournament CLI guide](../README.md#run-an-ai-model-tournament).
-- [ ] Track estimated USD inference costs during AI tournaments. Show running
+- [x] Track estimated USD inference costs during AI tournaments. Show running
   totals per game, per model across games, and for the whole tournament. Persist
   totals in `tournament.json` and display them in `aw2-lab tournament status`.
   Include retries and interrupted game attempts, preserve their costs on resume

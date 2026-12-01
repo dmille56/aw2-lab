@@ -21,6 +21,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from aw2_lab import play
+from aw2_lab.ai_turn_log import InferenceCost
 from aw2_lab.api_contract import VERIFIED_CONFIGURATION, MatchConfiguration, StateResponse
 from aw2_lab.api_validation import validate_configuration
 from aw2_lab.map_catalog import MAPS_BY_ID, MapId
@@ -127,6 +128,7 @@ class Attempt(TournamentModel):
     directory: str
     status: AttemptStatus = "running"
     match_id: UUID | None = None
+    costs: dict[PlayerSlot, InferenceCost] | None = None
 
 
 class Game(TournamentModel):
@@ -168,6 +170,12 @@ class SeriesStanding(TournamentModel):
     decided_by_seed: bool = False
 
 
+class TournamentCosts(TournamentModel):
+    total: InferenceCost
+    models: dict[str, InferenceCost]
+    games: dict[str, InferenceCost]
+
+
 class Tournament(TournamentModel):
     schema_version: Literal[1] = 1
     config: TournamentConfig
@@ -181,6 +189,33 @@ class Tournament(TournamentModel):
     @property
     def completed(self) -> bool:
         return self.status == "completed"
+
+    def inference_costs(self) -> TournamentCosts:
+        costs = TournamentCosts(
+            total=InferenceCost(),
+            models={model: InferenceCost() for model in self.config.models},
+            games={},
+        )
+        for game in self.games:
+            if not game.attempts:
+                continue
+            game_cost = costs.games[game.id] = InferenceCost()
+            for attempt in game.attempts:
+                for slot, model in (
+                    (PlayerSlot.SLOT_1, game.slot_1),
+                    (PlayerSlot.SLOT_2, game.slot_2),
+                ):
+                    cost = (
+                        InferenceCost(incomplete=True)
+                        if attempt.costs is None
+                        else attempt.costs.get(slot)
+                    )
+                    if cost is None:
+                        continue
+                    game_cost.add(cost)
+                    costs.models[model].add(cost)
+            costs.total.add(game_cost)
+        return costs
 
     @classmethod
     def create(cls, config: TournamentConfig, settings: PlaySettings) -> Tournament:
@@ -356,6 +391,7 @@ def write_report(directory: Path, tournament: Tournament) -> None:
         },
         "bracket": [round_.model_dump() for round_ in series.values()],
         "podium": podium(series),
+        "costs": tournament.inference_costs().model_dump(mode="json"),
         "ratings": [
             {"rank": place, **row.model_dump(), "change": row.elo - INITIAL_ELO}
             for place, row in enumerate(tournament.ratings(), 1)
@@ -385,7 +421,7 @@ def read_report(directory: Path) -> Tournament:
     data = json.loads((directory / REPORT_NAME).read_text())
     if not isinstance(data, dict):
         raise TournamentError("Invalid tournament report")
-    for field in ("standings", "bracket", "podium", "ratings"):
+    for field in ("standings", "bracket", "podium", "ratings", "costs"):
         data.pop(field, None)
     return Tournament.model_validate(data)
 
@@ -413,6 +449,12 @@ def show_status(tournament: Tournament) -> None:
         print(f"{pairing.id.capitalize()} · {first} {one:g}–{two:g} {second}{decision}")
     for medal_place, model in podium(series).items():
         print(f"{medal_place.capitalize()} · {model}")
+    costs = tournament.inference_costs()
+    print(f"Tournament inference cost (estimated USD) · {costs.total.display()}")
+    for model, cost in costs.models.items():
+        print(f"  Model {model} · {cost.display()}")
+    for game_id, cost in costs.games.items():
+        print(f"  Game {game_id} · {cost.display()}")
     if not count:
         return
     print("Tournament Elo")
@@ -435,7 +477,14 @@ def lock_run(directory: Path) -> Iterator[None]:
 
 
 PlayGame = Callable[
-    [Game, Path, Callable[[UUID], None], Callable[[GameResult], None]], Awaitable[None]
+    [
+        Game,
+        Path,
+        Callable[[UUID], None],
+        Callable[[GameResult], None],
+        Callable[[PlayerSlot, InferenceCost], None],
+    ],
+    Awaitable[None],
 ]
 
 
@@ -451,7 +500,9 @@ async def run_tournament(
                 attempt.status = "interrupted"
 
     async def run_game(game: Game) -> None:
-        pending = Attempt(directory=f"games/{game.id}/attempt-{len(game.attempts) + 1}")
+        pending = Attempt(directory=f"games/{game.id}/attempt-{len(game.attempts) + 1}", costs={})
+        slot_costs = pending.costs
+        assert slot_costs is not None
         game.attempts.append(pending)
         write_report(directory, tournament)
         number = sum(item.result is not None for item in tournament.games) + 1
@@ -465,6 +516,15 @@ async def run_tournament(
             pending.match_id = match_id
             write_report(directory, tournament)
 
+        def record_cost(slot: PlayerSlot, cost: InferenceCost) -> None:
+            if slot_costs.get(slot) == cost:
+                return
+            slot_costs[slot] = cost
+            try:
+                write_report(directory, tournament)
+            except OSError as error:
+                raise TournamentError(f"Could not save tournament costs: {error}") from error
+
         def record_result(result: GameResult) -> None:
             if game.result is not None or result.match_id != pending.match_id:
                 raise TournamentError("Result does not match the active unscored game")
@@ -472,12 +532,12 @@ async def run_tournament(
             game.result = result
             tournament.advance()
             write_report(directory, tournament)
-            print(f"Result · {game.winner or 'draw'}", flush=True)
-            show_status(tournament)
 
         try:
             async with asyncio.timeout(tournament.play_settings.game_timeout):
-                await play_game(game, directory / pending.directory, match_ready, record_result)
+                await play_game(
+                    game, directory / pending.directory, match_ready, record_result, record_cost
+                )
             if game.result is None and not stop.is_set():
                 raise TournamentError("Match runner stopped without reporting a result")
         except TimeoutError:
@@ -497,6 +557,10 @@ async def run_tournament(
         finally:
             if game.result is None and pending.status == "running":
                 pending.status = "interrupted"
+            if game.result is not None:
+                write_report(directory, tournament)
+                print(f"Result · {game.winner or 'draw'}", flush=True)
+                show_status(tournament)
 
     try:
         while not stop.is_set() and not tournament.completed:
@@ -542,6 +606,7 @@ async def execute(args: argparse.Namespace, directory: Path, tournament: Tournam
         attempt: Path,
         ready: Callable[[UUID], None],
         record: Callable[[GameResult], None],
+        record_cost: Callable[[PlayerSlot, InferenceCost], None],
     ) -> None:
         match_args = argparse.Namespace(
             **(
@@ -565,6 +630,7 @@ async def execute(args: argparse.Namespace, directory: Path, tournament: Tournam
             stop=stop,
             on_ready=ready,
             on_result=lambda state: record(GameResult.from_match(state)),
+            on_ai_cost=record_cost,
         )
 
     with play.stop_on_signals(stop):
