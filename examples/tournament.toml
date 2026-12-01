@@ -1,0 +1,8 @@
+size = 4
+models = [
+    "openrouter/z-ai/glm-5.3-flash",
+    "openrouter/deepseek/deepseek-v4-flash",
+    "openrouter/qwen/qwen3.8-27b",
+    "openai-codex/gpt-6-luna",
+]
+seed = 42
