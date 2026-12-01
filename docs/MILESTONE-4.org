@@ -922,7 +922,7 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     The benchmark writes measurements and private logs to its pytest
     temporary directory.
 
-*** TODO Review strategy in the latest two-model AW2 play session
+*** DONE Review strategy in the latest two-model AW2 play session
     Use the 2026-12-01 Little Island match
     (=4c152953-8805-4061-b529-1e4a829f8e4a=) as the baseline. Both sides played
     Andy, with =openai-codex/gpt-6-luna= in slot 1 and
@@ -931,37 +931,119 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     Power, Super Power, Load, or Unload commands. Check when those actions
     would have helped.
 
-    - [ ] Review opening tempo and income. Look for safe opportunities to
+    - [X] Review opening tempo and income. Look for safe opportunities to
       advance earlier, send Infantry toward different neutral properties,
       contest production bases, and damage or dislodge enemy capturers before
       they finish. Track capture timing and its effect on each side's income.
-    - [ ] Review indirect combat and opponent replies. Find favorable direct
+    - [X] Review indirect combat and opponent replies. Find favorable direct
       attacks on indirect units, which cannot counterfire. Check which units
       ended their turn in an enemy indirect's firing range. Reconstruct the
       strongest plausible opponent reply to key moves, including direct
       move-and-attack reach. Check where cheaper units could have screened
       artillery or other valuable units from direct attacks.
-    - [ ] Review Power and Super Power readiness and timing. Identify turns
+    - [X] Review Power and Super Power readiness and timing. Identify turns
       where activation would improve the position and where saving charge made
       sense.
-    - [ ] Review repair opportunities. Check whether damaged units could have
+    - [X] Review repair opportunities. Check whether damaged units could have
       recovered up to 2 displayed HP at the start of their next turn on an
       eligible friendly property. Account for repair costs and purchases they
       could displace.
-    - [ ] Trace the APC's route. Compare when an Infantry or Mech could reach
+    - [X] Trace the APC's route. Compare when an Infantry or Mech could reach
       a useful tile on foot versus loading, moving, and unloading. Check
       whether keeping the APC near the front had a better payoff.
-    - [ ] Use both slots' private turn logs, the command journal, and committed
+    - [X] Use both slots' private turn logs, the command journal, and committed
       checkpoints. Cite the day, slot, and revision for each finding. Record
       the chosen action, a legal alternative, and its likely tradeoff. Note
       what information was visible to the model, which opportunities were
       blocked by missing tool information or failed commands, and where the
       evidence is insufficient. Keep private artifacts local.
-    - [ ] Rank proposed improvements and identify where each belongs, such as
+    - [X] Rank proposed improvements and identify where each belongs, such as
       the shared strategy prompt or turn brief. For the highest-priority
       changes, specify checkpoint comparisons that hold the starting position
       and model fixed. Repeat for both models where practical and measure the
       targeted behavior alongside turn completion and command failures.
+
+    Findings use the revision before the action. Slot 1 is Red and slot 2
+    is Blue. The journal contains 403 completed gameplay commands, 94
+    rejections and four rollbacks. The compact briefs establish what each
+    player saw. For meter readings, the committed mGBA PNG checkpoints'
+    compressed =gbAs= state contains EWRAM at offset =0x21000=. The player
+    funds and meter fields agree with the full observations at r12 and r57.
+    The repository decoder reports a day-limit draw at r408. Both sides had
+    seven properties and income of 7,000. Red had 10 units and Blue had 17.
+
+    - Opening and economy. Both bought two Infantry on day 1 and started
+      capturing on day 2 (Red r7, Blue r12). By day 5 r57 each owned five
+      properties worth 5,000 per day, up from 3,000. All four production
+      bases already belonged to the players. Blue finished the neutral city
+      at (10,7) on day 8 r129. Red took it on day 12 r231, swinging future
+      income from 6,000 vs 8,000 at r231 to 7,000 each at r232. Red also
+      attacked Blue's unfinished capture at (8,5) twice on day 9 (r143,
+      r145). Preserve these decisions in prompt comparisons. The opening
+      exception was Red's day 5 r47 move. Its full-health Infantry returned
+      from (4,5) to its own city at (4,6). The brief offered (7,5), adjacent
+      to the neutral city at (8,5) and beyond every visible Blue Infantry's
+      next-turn attack reach. Advancing would put a second capturer in
+      contention at the cost of committing it toward the center.
+    - Direct attacks and replies. On day 14 r285 Red's full-health Tank
+      waited at (9,6), three tiles from Blue Artillery at (10,4). Its brief
+      offered a path to (9,4) for an adjacent attack on that Artillery
+      without return fire. Other Blue units could still retaliate. Blue
+      actually attacked the waiting Tank from (9,5) at r299. On day 15
+      Red attacked from (9,5) at r304 and Blue Artillery hit that tile at
+      r318. Score exposure at the destination before spending the move.
+      Blue's three rejected artillery shots at r297 were range errors.
+    - Screens can work and then open during the opponent's turn. On day 11
+      Blue removed Red's 3-HP Mech from (8,6) between r218 and r219.
+      Blue Tank 29 then had a path to that tile beside Red Artillery at
+      (7,6). It attacked the Mech at (8,5) instead. Compare the free strike
+      on Artillery against removing another screen, including the reply
+      from Red's full-health Tank at (8,7). A screen's survival matters
+      as much as its position at handoff.
+    - Power timing. Andy's initial thresholds are 27,000 and 54,000.
+      On day 12 Blue started r246 at 30,200 with a 2-HP Tank. Healing now
+      could help that Tank, while holding preserved progress toward Super.
+      Blue reached 54,000 by day 15 r318 and fired Artillery. Red had
+      54,000 by day 16 r326 and also fired. Both were still capped at
+      their last turn starts. Activate Super before combat and movement
+      in these positions to exploit healing and offensive bonuses. The
+      compact brief omitted readiness. Blue's earlier full observations
+      showed zero charge, so they could not answer the later decision.
+    - Paid repairs. On day 12 r246 Blue moved Tank 29 to (9,4) despite
+      a route to its own city at (13,3). On day 14 r286 Red moved a 1-HP
+      Mech to (6,4) with owned cities at (4,6) and (5,6) in reach.
+      Choosing a city could restore two displayed HP next turn for about
+      1,400 on the Tank or 600 on the Mech, at the cost of position and
+      purchasing funds. The unplayed branches have no observed HP outcome.
+    - APC tempo. On day 6 r72 Red Mech 12 walked from (3,7) to (4,7)
+      beside its empty, ready APC at (3,8). Load first, drive to (6,6)
+      and drop at (7,6). The transport brief at r74 confirms (6,6) was
+      reachable. The Mech reached (7,6) on foot on day 9 r146. This
+      candidate delivers it three days earlier and frees the production base.
+      Verify the drop in replay. Red later completed six supply commands
+      with this APC, so its frontline role did have value.
+
+    Ranked changes and replay acceptance
+    1. Add normal/Super readiness and effect to the compact brief and cue
+       the player to check before its first attack. Restore Blue r246/r318
+       and Red r326. Record activation timing, HP restored, and combat HP
+       exchanged through the opponent's reply.
+    2. Show reachable attack targets with legal firing tiles and visible
+       enemy replies for the selected unit. Include direct retaliation,
+       stationary indirect minimum/maximum range, and screens that can be
+       removed. Compare Blue r219 and Red r285 for artillery damage,
+       surviving unit value after the reply, and range rejections.
+    3. Surface owned repair tiles and compatible APC load/drop options in
+       the unit brief. Compare r246/r286 for repaired HP, funds and lost
+       tempo, and r72 for passenger arrival, next actionable day and base
+       availability. Replay Red r47 for safe progress toward (8,5). Keep
+      early captures and successful denial as controls.
+    For each comparison, restore isolated copies of the same checkpoint,
+    alternate baseline and candidate with each recorded model in the acting
+    slot, and hold opponent replies, MCP profile, thinking level and turn
+    budget fixed where legal. Use two repeats per model and variant. Record
+    completed turns, rejections and rollbacks alongside the board measures.
+    These are proposed comparisons. Alternative outcomes are estimates.
 
 ** DONE Investigate APC actions failing during human play
    In the latest =aw2-lab play= session, on day 13 the APC could not move and

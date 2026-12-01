@@ -11,7 +11,7 @@ unknown arguments. Mutations require an explicit UUID `request_id`.
 | System | `get_capabilities`, `get_readiness` | Authenticated capabilities; operator readiness |
 | Matches | `create_match`, `list_matches`, `inspect_match`, `revoke_slot`, `start_match`, `close_match` | Operator administration; joined player may inspect own match |
 | Observations | `get_state`, `get_observation`, `get_screenshot`; state and command resources | Operator or joined player in own match |
-| Turn planning | `get_turn_brief`, optionally with a ready unit ID for movement paths and capture tiles | Joined player in own match |
+| Turn planning | `get_turn_brief`, optionally with a ready unit ID for movement, capture, and combat planning | Joined player in own match |
 | Commands | `get_command`, `wait_for_command`, `wait_for_turn` | Operator or joined player in own match |
 | Gameplay | `play_action`, individual action tools such as `move_wait`, `purchase`, and `end_turn` | Player credential, own active slot |
 | Checkpoints | `create_checkpoint`, `list_checkpoints`, `inspect_checkpoint` | Operator or joined player in own match |
@@ -81,6 +81,22 @@ the 20-point capture. `finishes_this_turn` predicts an in-place
 `move_capture` with an empty path. The flag is omitted when the result
 is uncertain under the observed rules. Moving away loses that unit's
 capture progress.
+
+With a ready unit selected and rules and visibility available, `attack_options`
+lists targets and firing tiles, including stationary attacks. Compact rows are
+`[target_unit_id, target_tile, firing_tile, counterfire_possible]`. The flag
+checks whether the defender has a compatible adjacent counterattack if able
+to fire. Copy the path for the firing tile from `reachable_tiles` for
+`move_attack`, or use `attack` from the unit's current tile.
+
+`enemy_replies` lists threatened destinations, including the unit's current
+tile when threatened. Compact rows are `[destination, enemy_unit_ids]`.
+The estimate places the selected unit at that destination and checks visible
+direct move-and-attack routes and stationary indirect fire. It uses current
+weather, fuel and ammo, with enemy powers inactive. It holds all other
+units in place and does not simulate kills, the enemy's multi-unit sequences,
+turn-start upkeep or replenishment, or new powers. Native AW2 resolves
+the submitted action. An empty list means the estimate found no threats.
 
 `wait_for_command` defaults to 30 seconds and permits 0 < timeout_seconds <= 60.
 It uses authorized match events, reserving the last 10% of its

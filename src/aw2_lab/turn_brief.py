@@ -1,5 +1,7 @@
 """Player-specific planning data from one committed match observation."""
 
+from collections.abc import Iterator
+from dataclasses import replace
 from heapq import heappop, heappush
 from typing import Literal
 
@@ -7,7 +9,13 @@ from pydantic import BaseModel
 
 from aw2_lab.api_contract import StateResponse
 from aw2_lab.aw2_rules_data import TERRAIN_NAMES
-from aw2_lab.aw2_unit_profiles import UNIT_PROFILES, movement_cost, observed_rule_context
+from aw2_lab.aw2_unit_profiles import (
+    UNIT_PROFILES,
+    MovementType,
+    RuleContext,
+    movement_cost,
+    observed_rule_context,
+)
 from aw2_lab.capture_rules import (
     CAPTURABLE_TERRAINS,
     CAPTURE_POINTS_REQUIRED,
@@ -17,7 +25,7 @@ from aw2_lab.capture_rules import (
 from aw2_lab.match_contract import ContractModel, Coordinate, MatchLifecycle, PlayerSlot, Revision
 from aw2_lab.match_observation import ActionReadiness, IdentityStatus, has_unsettled_map_cursor
 from aw2_lab.production_rules import PRODUCTION_BY_TERRAIN
-from aw2_lab.state_model import BattleState, UnitState, ValueStatus
+from aw2_lab.state_model import BattleState, UnitState, ValueStatus, Weather
 
 
 class BriefUnit(ContractModel):
@@ -44,6 +52,18 @@ class ReachableTile(ContractModel):
     can_capture: bool
 
 
+class AttackOption(ContractModel):
+    target_unit_id: str
+    target: Coordinate
+    firing_tile: Coordinate
+    counterfire_possible: bool
+
+
+class EnemyReply(ContractModel):
+    destination: Coordinate
+    enemy_unit_ids: tuple[str, ...]
+
+
 class TurnBrief(ContractModel):
     player_slot: PlayerSlot
     revision: Revision
@@ -57,6 +77,8 @@ class TurnBrief(ContractModel):
     empty_facilities: tuple[EmptyFacility, ...] = ()
     movement_unit_id: str | None = None
     reachable_tiles: tuple[ReachableTile, ...] | None = None
+    attack_options: tuple[AttackOption, ...] | None = None
+    enemy_replies: tuple[EnemyReply, ...] | None = None
 
 
 BriefFormat = Literal["standard", "compact"]
@@ -94,6 +116,8 @@ class CompactTurnBrief(ContractModel):
     movement_unit_id: str | None = None
     reachable_tiles: tuple[MovementRow, ...] | None = None
     capture_in_progress: tuple[CaptureProgress, ...] | None = None
+    attack_options: tuple[tuple[str, TilePair, TilePair, bool], ...] | None = None
+    enemy_replies: tuple[tuple[TilePair, tuple[str, ...]], ...] | None = None
 
 
 def _capture_progress(state: StateResponse, brief: TurnBrief) -> tuple[CaptureProgress, ...]:
@@ -177,6 +201,27 @@ def compact_turn_brief(brief: TurnBrief, *, state: StateResponse | None = None) 
             for (facility, menu), tiles in facilities.items()
         ),
         movement_unit_id=brief.movement_unit_id,
+        attack_options=(
+            tuple(
+                (
+                    option.target_unit_id,
+                    tile_pair(option.target),
+                    tile_pair(option.firing_tile),
+                    option.counterfire_possible,
+                )
+                for option in brief.attack_options
+            )
+            if brief.attack_options is not None
+            else None
+        ),
+        enemy_replies=(
+            tuple(
+                (tile_pair(reply.destination), reply.enemy_unit_ids)
+                for reply in brief.enemy_replies
+            )
+            if brief.enemy_replies is not None
+            else None
+        ),
         capture_in_progress=(_capture_progress(state, brief) or None)
         if state is not None
         else None,
@@ -268,26 +313,33 @@ def build_turn_brief(
     clear_visibility = (
         battle.fog_enabled.status is ValueStatus.AVAILABLE and battle.fog_enabled.value is False
     )
+    enemies = tuple(
+        unit
+        for unit in units
+        if clear_visibility
+        and unit.army_slot not in allied_slots
+        and unit.reference in identities
+        and not unit.submerged
+    )
+    reachable = (
+        _reachable_tiles(battle, selected, occupied, allied_slots)
+        if selected is not None and clear_visibility
+        else None
+    )
+    attacks = replies = None
+    if selected is not None and reachable is not None:
+        attacks, replies = _tactics(battle, selected, reachable, enemies, identities, allied_slots)
     return brief.model_copy(
         update={
             "turn_ready": True,
             "day": battle.day,
             "funds": player.funds,
             "ready_units": tuple(map(describe, ready)),
-            "opposing_targets": tuple(
-                describe(unit)
-                for unit in units
-                if clear_visibility
-                and unit.army_slot not in allied_slots
-                and unit.reference in identities
-                and not unit.submerged
-            ),
+            "opposing_targets": tuple(map(describe, enemies)),
             "empty_facilities": tuple(facilities),
-            "reachable_tiles": (
-                _reachable_tiles(battle, selected, occupied, allied_slots)
-                if selected is not None and clear_visibility
-                else None
-            ),
+            "reachable_tiles": reachable,
+            "attack_options": attacks,
+            "enemy_replies": replies,
         }
     )
 
@@ -310,13 +362,7 @@ def _reachable_tiles(
     ):
         return None
     limit = min(context.unit_limits(unit.unit_type)[0], unit.fuel)
-    terrain = {
-        (tile.x, tile.y): movement_cost(
-            tile.terrain_class, profile.movement_type, weather, context=context
-        )
-        for tile in battle.map.tiles
-        if tile.terrain_class in TERRAIN_NAMES
-    }
+    terrain = _movement_costs(battle, profile.movement_type, weather, context)
     capture_tiles = {
         (prop.x, prop.y)
         for prop in battle.properties
@@ -325,21 +371,42 @@ def _reachable_tiles(
         and prop.owner_slot not in allied_slots
     }
     start = (unit.x, unit.y)
+    return tuple(
+        ReachableTile(
+            tile=Coordinate(x=tile[0], y=tile[1]),
+            path=tuple(Coordinate(x=x, y=y) for x, y in path),
+            can_capture=tile in capture_tiles,
+        )
+        for tile, path in _paths(start, limit, terrain, occupied, allied_slots)
+        if tile != start or tile in capture_tiles
+    )
+
+
+def _movement_costs(
+    battle: BattleState, movement_type: MovementType, weather: Weather, context: RuleContext
+) -> dict[TilePair, int | None]:
+    return {
+        (tile.x, tile.y): movement_cost(tile.terrain_class, movement_type, weather, context=context)
+        for tile in battle.map.tiles
+        if tile.terrain_class in TERRAIN_NAMES
+    }
+
+
+def _paths(
+    start: TilePair,
+    limit: int,
+    terrain: dict[TilePair, int | None],
+    occupied: dict[TilePair, UnitState],
+    allied_slots: set[int],
+) -> Iterator[tuple[TilePair, tuple[TilePair, ...]]]:
     best = {start: 0}
-    queue: list[tuple[int, tuple[int, int], tuple[Coordinate, ...]]] = [(0, start, ())]
-    destinations = []
+    queue: list[tuple[int, TilePair, tuple[TilePair, ...]]] = [(0, start, ())]
     while queue:
         cost, tile, path = heappop(queue)
         if cost != best[tile]:
             continue
-        if tile not in occupied or tile == start and tile in capture_tiles:
-            destinations.append(
-                ReachableTile(
-                    tile=Coordinate(x=tile[0], y=tile[1]),
-                    path=path,
-                    can_capture=tile in capture_tiles,
-                )
-            )
+        if tile not in occupied or tile == start:
+            yield tile, path
         x, y = tile
         for neighbor in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
             step_cost = terrain.get(neighbor)
@@ -351,6 +418,103 @@ def _reachable_tiles(
             new_cost = cost + step_cost
             if new_cost <= limit and new_cost < best.get(neighbor, limit + 1):
                 best[neighbor] = new_cost
-                step = Coordinate(x=neighbor[0], y=neighbor[1])
-                heappush(queue, (new_cost, neighbor, (*path, step)))
-    return tuple(destinations)
+                heappush(queue, (new_cost, neighbor, (*path, neighbor)))
+
+
+def _distance(origin: TilePair, target: TilePair) -> int:
+    return abs(origin[0] - target[0]) + abs(origin[1] - target[1])
+
+
+def _tactics(
+    battle: BattleState,
+    unit: UnitState,
+    reachable: tuple[ReachableTile, ...],
+    enemies: tuple[UnitState, ...],
+    identities: dict[int, str],
+    allied_slots: set[int],
+) -> tuple[tuple[AttackOption, ...] | None, tuple[EnemyReply, ...] | None]:
+    profile = UNIT_PROFILES[unit.unit_type]
+    context = observed_rule_context(battle, unit.army_slot)
+    weather = battle.weather.value
+    assert context is not None and weather is not None
+    start = unit.x, unit.y
+    destinations = {start: Coordinate(x=unit.x, y=unit.y)}
+    destinations.update({(move.tile.x, move.tile.y): move.tile for move in reachable})
+    enemy_teams = {
+        player.slot: {ally.slot for ally in battle.players if ally.team_id == player.team_id}
+        for player in battle.players
+        if player.slot not in allied_slots
+    }
+    # Forecast from visible occupancy and move the selected unit before checking reply routes.
+    occupied = {
+        (other.x, other.y): other
+        for other in battle.units
+        if not other.embarked
+        and (other.army_slot in allied_slots or not other.submerged)
+        and other.reference != unit.reference
+    }
+    attacks = []
+    threats: dict[TilePair, list[str]] = {tile: [] for tile in destinations}
+    maximum = context.unit_limits(unit.unit_type)[1]
+    for enemy in enemies:
+        enemy_profile = UNIT_PROFILES.get(enemy.unit_type)
+        enemy_context = observed_rule_context(battle, enemy.army_slot)
+        if enemy_profile is None or enemy_context is None:
+            return None, None
+        enemy_tile = enemy.x, enemy.y
+        enemy_id = identities[enemy.reference]
+        if profile.available_weapons(enemy.unit_type, unit.ammo):
+            for tile, coordinate in destinations.items():
+                if profile.indirect and tile != start:
+                    continue
+                distance = _distance(tile, enemy_tile)
+                if profile.minimum_range <= distance <= maximum:
+                    attacks.append(
+                        AttackOption(
+                            target_unit_id=enemy_id,
+                            target=Coordinate(x=enemy.x, y=enemy.y),
+                            firing_tile=coordinate,
+                            counterfire_possible=(
+                                distance == 1
+                                and not enemy_profile.indirect
+                                and bool(
+                                    enemy_profile.available_weapons(
+                                        25 if unit.submerged else unit.unit_type, enemy.ammo
+                                    )
+                                )
+                            ),
+                        )
+                    )
+
+        if not enemy_profile.available_weapons(
+            25 if unit.submerged else unit.unit_type, enemy.ammo
+        ):
+            continue
+        next_context = replace(enemy_context, active_power=0)
+        movement, enemy_range = next_context.unit_limits(enemy.unit_type)
+        limit = min(movement, enemy.fuel)
+        terrain = None
+        for tile in destinations:
+            distance = _distance(tile, enemy_tile)
+            if enemy_profile.minimum_range <= distance <= enemy_range:
+                threats[tile].append(enemy_id)
+                continue
+            if enemy_profile.indirect or distance > limit + enemy_range:
+                continue
+            if terrain is None:
+                terrain = _movement_costs(
+                    battle, enemy_profile.movement_type, weather, next_context
+                )
+            paths = _paths(
+                enemy_tile, limit, terrain, {**occupied, tile: unit}, enemy_teams[enemy.army_slot]
+            )
+            if any(
+                enemy_profile.minimum_range <= _distance(firing_tile, tile) <= enemy_range
+                for firing_tile, _ in paths
+            ):
+                threats[tile].append(enemy_id)
+    return tuple(attacks), tuple(
+        EnemyReply(destination=coordinate, enemy_unit_ids=tuple(threats[tile]))
+        for tile, coordinate in destinations.items()
+        if threats[tile]
+    )

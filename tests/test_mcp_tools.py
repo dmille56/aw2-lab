@@ -152,9 +152,20 @@ async def test_turn_brief_binds_read_only_choices_to_the_authenticated_slot(
         )
 
         def with_battle(current):
+            known = {item.reference for item in observation.unit_identities}
+            extra_identities = tuple(
+                replace(
+                    observation.unit_identities[0],
+                    reference=unit.reference,
+                    identity_id=str(unit.reference),
+                )
+                for unit in current.units
+                if unit.reference not in known
+            )
             observed = replace(
                 observation,
                 game_state=replace(game_state, battle=replace(game_state.battle, value=current)),
+                unit_identities=(*observation.unit_identities, *extra_identities),
             )
             return state.model_copy(update={"observation": observed})
 
@@ -174,6 +185,50 @@ async def test_turn_brief_binds_read_only_choices_to_the_authenticated_slot(
         assert compact_plan.opposing_targets[0][0] == "2"
         assert compact_plan.reachable_tiles is not None
         assert ((1, 0), ((1, 0),), True) in compact_plan.reachable_tiles
+        assert ("2", (1, 1), (1, 0), True) in (compact_plan.attack_options or ())
+        assert ((0, 0), ("2",)) in (compact_plan.enemy_replies or ())
+
+        artillery_battle = replace(
+            battle, units=(battle.units[0], replace(opposing, unit_type=10, ammo=9))
+        )
+        artillery_plan = compact_turn_brief(
+            build_turn_brief(with_battle(artillery_battle), PlayerSlot.SLOT_1, unit_id="1")
+        )
+        assert artillery_plan.attack_options == (
+            ("2", (1, 1), (0, 1), False),
+            ("2", (1, 1), (1, 0), False),
+        )
+        assert artillery_plan.enemy_replies == (((0, 0), ("2",)),)
+
+        own_artillery = replace(
+            battle, units=(replace(battle.units[0], unit_type=10, ammo=9), opposing)
+        )
+        indirect_plan = compact_turn_brief(
+            build_turn_brief(with_battle(own_artillery), PlayerSlot.SLOT_1, unit_id="1")
+        )
+        assert indirect_plan.attack_options == (("2", (1, 1), (0, 0), False),)
+
+        unarmed_artillery = replace(
+            own_artillery, units=(replace(own_artillery.units[0], ammo=0), opposing)
+        )
+        unarmed_plan = build_turn_brief(
+            with_battle(unarmed_artillery), PlayerSlot.SLOT_1, unit_id="1"
+        )
+        assert unarmed_plan.attack_options == ()
+
+        screen = replace(own, reference=999, x=1, y=0)
+        screened_battle = replace(battle, units=(battle.units[0], opposing, screen))
+        screened_plan = compact_turn_brief(
+            build_turn_brief(with_battle(screened_battle), PlayerSlot.SLOT_1, unit_id="1")
+        )
+        assert ("2", (1, 1), (1, 0), True) not in (screened_plan.attack_options or ())
+        fully_screened = replace(
+            screened_battle,
+            units=(*screened_battle.units, replace(screen, reference=998, x=0, y=1)),
+        )
+        safe_plan = build_turn_brief(with_battle(fully_screened), PlayerSlot.SLOT_1, unit_id="1")
+        assert safe_plan.enemy_replies == ()
+
         second_facility = facility.model_copy(update={"tile": Coordinate(x=4, y=5)})
         grouped = compact_turn_brief(
             planned.model_copy(update={"empty_facilities": (facility, second_facility)})
@@ -215,6 +270,7 @@ async def test_turn_brief_binds_read_only_choices_to_the_authenticated_slot(
         assert obscured.opposing_targets == () and obscured.reachable_tiles is None
         compact_fog = compact_turn_brief(obscured).model_dump(mode="json", exclude_none=True)
         assert compact_fog["opposing_targets"] == [] and "reachable_tiles" not in compact_fog
+        assert "attack_options" not in compact_fog and "enemy_replies" not in compact_fog
         empty_move = compact_turn_brief(
             obscured.model_copy(update={"reachable_tiles": (), "ready_units": ()})
         ).model_dump(mode="json", exclude_none=True)

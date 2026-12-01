@@ -23,7 +23,15 @@ available. On an opening turn with no units, consider buying Infantry at an
 empty base so you can capture properties next turn. Use the affordable_units
 lists to pick a purchase. If you already know which ready unit you want to
 move, call `get_turn_brief(unit_id=...)` directly for paths and eligible
-capture tiles. It also includes the board brief. Read the full observation
+capture tiles, attack options, and enemy replies. It also includes the board brief.
+Compare replies for the firing tile and other destinations before acting. An
+attack option from your current tile uses `attack`. A different firing tile
+uses `move_attack` with the corresponding reachable path. Check immediate
+counterfire separately from enemy replies on their next turn. Reply estimates
+use the current board with your unit moved to the destination and ignore damage
+your action could deal. Compact attack rows are
+`[target_unit_id, target_tile, firing_tile, counterfire_possible]`.
+Compact reply rows are `[destination, enemy_unit_ids]`. Read the full observation
 and capabilities when you need more detail.
 Use an unoccupied destination from the unit's paths for Move & Wait, or an
 empty path to wait in place. For an attack, copy the tile from

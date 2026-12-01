@@ -14,7 +14,11 @@ affordable purchases. An empty ready_units list can still leave purchases
 available. On an opening turn with no units, consider buying Infantry at an
 empty base so you can capture properties next turn. Use the affordable_units
 lists to pick a purchase. Pass an owned ready unit ID to `get_turn_brief` for
-explicit movement paths and eligible capture tiles when available. Read the
+movement paths, capture tiles, attack options, and enemy replies when available.
+Compare replies before choosing a firing tile or move destination. Use `attack`
+from the current tile and `move_attack` with the listed path for another firing
+tile. Immediate counterfire is separate from the next-turn reply estimates,
+which do not account for damage dealt by your action. Read the
 full observation and capabilities when you need more detail.
 
 When asked to play, choose your own actions. Use `play_action` to submit each
