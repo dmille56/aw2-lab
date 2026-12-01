@@ -536,6 +536,7 @@ async def ai_player(
                     break
             budget.completed += 1
             if budget.limit and budget.completed >= budget.limit:
+                print(f"AI turn limit reached (--max-ai-turns={budget.limit}).", flush=True)
                 stop.set()
 
 

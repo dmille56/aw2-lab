@@ -410,9 +410,46 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     committed battle before and after each attempt and prompts accordingly: nothing
     changed means "take a different legal action or end your turn", while a board
     that moved but a turn still open means "end your turn or act again".
-    Still unverified against mGBA: an AI-vs-AI rollback continuation, and the fog
-    case where mGBA remains authoritative for hidden blockers and the tile the unit
-    actually reaches.
+    The Little Island run below verified that AI-vs-AI play can continue after
+    rollback. The fog case, where mGBA determines hidden blockers and the tile
+    the unit actually reaches, still needs live verification.
+
+*** DONE Investigate gameplay and MCP failures in AI-vs-AI play
+    The 2026-12-01 Little Island run (match =c92cb6e6-65c7-444b-a844-1e664e9163b5=)
+    reached its configured =--max-ai-turns 15= limit and shut down with a
+    playable checkpoint at revision 95.
+
+    - [X] Replayed the four Player 2 Move & Wait failures in headless mGBA from
+      the original recovery checkpoints. All four destinations held another
+      unit from the acting army. One destination opened a Join-only menu and
+      the others stayed in the movement overlay. The executor now rejects
+      these destinations before sending input. All four original actions
+      were rejected with the emulator frame unchanged, and an in-place Wait
+      succeeded after each rejection. The original run verified continuation
+      after a rollback.
+    - [X] Traced all 20 Player 2 =stale_revision= rejections to revisions
+      already superseded by a completed action or rollback. The five
+      =capacity_exceeded= errors came from batches of six or seven brief
+      calls exceeding the four-call limit per principal. Pi now admits one
+      AW2 tool per model response. The prompt asks the model to refresh the
+      brief and replan after a stale result.
+    - [X] Traced all seven =permission_denied= errors to Player 1 calls that
+      supplied a mistyped match UUID. The planning tools now infer an omitted
+      match ID from the authenticated player. Explicit IDs still go through
+      the usual authorization checks.
+    - [X] The three malformed request IDs failed Pi's UUID validation.
+      =play_action= now derives a stable ID when omitted, so an identical
+      retry still finds the original command. The two rejected attacks
+      targeted a tile outside range and a tile with no observed opponent.
+      The prompt now directs the model to use observed enemy tiles and
+      explains when to use Attack or Move & Attack.
+    - [X] The launcher logs when the configured AI turn limit is reached.
+
+    A two-turn Little Island smoke test with real Pi, headless mGBA, and a
+    scripted loopback model verified that sibling brief and action calls
+    were blocked before reaching MCP, one End Turn per player committed
+    with inferred IDs, and the launcher reported its two-turn limit. The
+    revised attack guidance has not been evaluated with a live model.
 
 ** DONE Give AI players a turn brief and verified action choices
    In a five-turn Bean Island run, slot 2 submitted seven actions using slot

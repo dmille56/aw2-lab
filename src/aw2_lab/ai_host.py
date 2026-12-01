@@ -35,7 +35,30 @@ forfeits points_captured.
 
 Tiles in compact replies are [x, y]. For action arguments, use the tool schema's
 {"x": x, "y": y} objects. Copy every step in the path, excluding the starting
-tile. Use the same action payload and request ID when retrying.
+tile. Use the same action payload, revision, and request ID choice when retrying.
+"""
+
+# Pi preflights sibling calls in order before executing any of them. Admitting
+# only the first call lets the next model response use its result.
+_PI_TOOL_PACING = """\
+export default function (pi) {
+  let toolStarted = false;
+
+  pi.on("turn_start", () => {
+    toolStarted = false;
+  });
+
+  pi.on("tool_call", (event) => {
+    if (!event.toolName.startsWith("mcp__aw2__")) return;
+    if (toolStarted) {
+      return {
+        block: true,
+        reason: "Use one AW2 tool per response. Read the first tool result before choosing another call.",
+      };
+    }
+    toolStarted = true;
+  });
+}
 """
 
 
@@ -56,6 +79,8 @@ def prepare_pi(
     directory.chmod(0o700)
     agent = directory / "agent"
     agent.mkdir(exist_ok=True, mode=0o700)
+    pacing = agent / "aw2-tool-pacing.js"
+    pacing.write_text(_PI_TOOL_PACING)
     (agent / "mcp.json").write_text(
         json.dumps(
             {
@@ -86,6 +111,8 @@ def prepare_pi(
         "--no-extensions",
         "--extension",
         "builtin:mcp",
+        "--extension",
+        str(pacing.resolve()),
         "--no-skills",
         "--no-prompt-templates",
         "--no-context-files",

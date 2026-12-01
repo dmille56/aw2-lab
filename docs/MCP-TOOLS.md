@@ -49,14 +49,21 @@ checkpoint store, command journal, and authorization ledger; the adapter creates
 no additional state or emulator.
 
 `play_action` accepts one gameplay payload under `action`, with `action.kind`
-selecting the action, plus `match_id`, `expected_revision`, and `request_id`.
+selecting the action, and requires `expected_revision`. A player can omit
+`match_id` to use the match assigned to their credential. The same default
+applies to `get_turn_brief`, `get_state`, `get_observation`, `get_screenshot`,
+`get_command`, and `wait_for_command`. Supplied match IDs still undergo the
+usual authorization checks. `play_action` also accepts an explicit `request_id`.
+When omitted, it derives a stable ID from the player authorization, match,
+expected revision, and action.
 It submits through the same command queue, waits using the same
 `timeout_seconds` budget as `wait_for_command`, and returns
 `{contract_version, timed_out, command, turn_brief}`. A successful action
 returns a brief when the caller is still active at the resulting revision
 and can act or recover the cursor. Otherwise the brief is null. If the
 command is still running, continue waiting by command ID. If the submission
-outcome is unknown, retry with the same request ID and gameplay payload.
+outcome is unknown, repeat the same revision and gameplay payload and use
+the same explicit request ID or omit it again, as in the original call.
 
 `get_turn_brief` and `play_action` accept an optional `format: "compact"`.
 Compact briefs use `[x, y]` tiles, `[unit_id, unit_type, tile, hp]` unit rows,

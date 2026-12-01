@@ -64,6 +64,7 @@ class MoveWaitActionExecutor:
             identity is None
             or unit is None
             or unit.army_slot != battle.active_player_slot
+            or unit.embarked
             or unit.used_this_turn
         ):
             raise CommandRejected(ErrorCode.INVALID_REQUEST, "Unit is unavailable for this action")
@@ -78,6 +79,18 @@ class MoveWaitActionExecutor:
             raise CommandRejected(ErrorCode.INVALID_REQUEST, str(error)) from error
 
         # All caller-controlled rejection happens before the first emulator input.
+        destination = path[-1] if path else (unit.x, unit.y)
+        if any(
+            other.reference != unit.reference
+            and other.army_slot == unit.army_slot
+            and not other.embarked
+            and (other.x, other.y) == destination
+            for other in battle.units
+        ):
+            raise CommandRejected(
+                ErrorCode.INVALID_REQUEST,
+                "Move and Wait destination is occupied by a friendly unit",
+            )
         terrain_by_tile = {(tile.x, tile.y): tile.terrain_class for tile in battle.map.tiles}
         try:
             preflight_move(

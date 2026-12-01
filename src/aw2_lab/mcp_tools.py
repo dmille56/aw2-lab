@@ -7,7 +7,7 @@ import hashlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from mcp import types
 from mcp.server.fastmcp import FastMCP
@@ -147,6 +147,14 @@ def register_tools(server: FastMCP, adapter: MCPAdapterRuntime | None) -> None:
             raise AuthorizationError(ErrorCode.INVALID_CREDENTIAL, "Authentication required")
         return caller_from_request(request)
 
+    def resolve_match_id(match_id: UUID | None) -> UUID:
+        if match_id is not None:
+            return match_id
+        principal = request_caller().principal
+        if isinstance(principal, PlayerPrincipal):
+            return principal.match_id
+        raise AuthorizationError(ErrorCode.INVALID_REQUEST, "match_id is required")
+
     @asynccontextmanager
     async def client(
         permission: Permission = Permission.READ, match_id: UUID | None = None
@@ -216,20 +224,24 @@ def register_tools(server: FastMCP, adapter: MCPAdapterRuntime | None) -> None:
             return await sdk.close(match_id, request_id=request_id)
 
     @server.tool()
-    async def get_state(match_id: UUID, contract_version: int = 1) -> StateResponse:
+    async def get_state(match_id: UUID | None = None, contract_version: int = 1) -> StateResponse:
         """Read settled/readiness state and explicit unknown fields without advancing frames."""
+        match_id = resolve_match_id(match_id)
         async with client(Permission.READ, match_id) as sdk:
             return await sdk.state(match_id)
 
     @server.tool()
-    async def get_observation(match_id: UUID, contract_version: int = 1) -> ObservationResponse:
+    async def get_observation(
+        match_id: UUID | None = None, contract_version: int = 1
+    ) -> ObservationResponse:
         """Read the versioned game observation, including unavailable decoder fields."""
+        match_id = resolve_match_id(match_id)
         async with client(Permission.READ, match_id) as sdk:
             return await sdk.observation(match_id)
 
     @server.tool()
     async def get_turn_brief(
-        match_id: UUID,
+        match_id: UUID | None = None,
         unit_id: UnitID | None = None,
         contract_version: int = 1,
         format: BriefFormat = "standard",
@@ -238,6 +250,7 @@ def register_tools(server: FastMCP, adapter: MCPAdapterRuntime | None) -> None:
         principal = request_caller().principal
         if not isinstance(principal, PlayerPrincipal):
             raise AuthorizationError(ErrorCode.PERMISSION_DENIED, "A player slot is required")
+        match_id = resolve_match_id(match_id)
         async with client(Permission.READ, match_id) as sdk:
             state = await sdk.state(match_id)
             brief = build_turn_brief(state, principal.player_slot, unit_id=unit_id)
@@ -247,9 +260,10 @@ def register_tools(server: FastMCP, adapter: MCPAdapterRuntime | None) -> None:
 
     @server.tool(structured_output=False)
     async def get_screenshot(
-        match_id: UUID, revision: MatchRevision, contract_version: int = 1
+        revision: MatchRevision, match_id: UUID | None = None, contract_version: int = 1
     ) -> types.CallToolResult:
         """Read the cached committed PNG for exactly this revision; executing frames are unavailable."""
+        match_id = resolve_match_id(match_id)
         async with client(Permission.READ, match_id) as sdk:
             screenshot = await sdk.screenshot(match_id, revision=revision)
             metadata = {
@@ -272,9 +286,10 @@ def register_tools(server: FastMCP, adapter: MCPAdapterRuntime | None) -> None:
 
     @server.tool()
     async def get_command(
-        match_id: UUID, command_id: UUID, contract_version: int = 1
+        command_id: UUID, match_id: UUID | None = None, contract_version: int = 1
     ) -> CommandResult:
         """Read queued/running or terminal command status. A terminal error remains part of this result."""
+        match_id = resolve_match_id(match_id)
         async with client(Permission.READ, match_id) as sdk:
             return await sdk.command_status(match_id, command_id)
 
@@ -321,12 +336,13 @@ def register_tools(server: FastMCP, adapter: MCPAdapterRuntime | None) -> None:
 
     @server.tool()
     async def wait_for_command(
-        match_id: UUID,
         command_id: UUID,
+        match_id: UUID | None = None,
         timeout_seconds: WaitSeconds = 30,
         contract_version: int = 1,
     ) -> CommandWaitResult:
         """Wait at most 60 seconds for completion; timeout or cancellation never cancels accepted work."""
+        match_id = resolve_match_id(match_id)
         async with client(Permission.READ, match_id) as sdk:
             return await wait_for_command_result(
                 request_caller(), sdk, match_id, command_id, timeout_seconds
@@ -334,21 +350,30 @@ def register_tools(server: FastMCP, adapter: MCPAdapterRuntime | None) -> None:
 
     @server.tool()
     async def play_action(
-        match_id: UUID,
         expected_revision: Revision,
-        request_id: UUID,
         action: GameplayAction,
+        match_id: UUID | None = None,
+        request_id: UUID | None = None,
         timeout_seconds: WaitSeconds = 30,
         contract_version: int = 1,
         format: BriefFormat = "standard",
     ) -> Annotated[types.CallToolResult, RootModel[PlayActionResult | CompactPlayActionResult]]:
-        """Player: submit one action (action.kind names the move), wait for its result, and get the next brief if your turn is still ready. On timeout use wait_for_command with the returned command ID. Retry uncertain submissions with the identical request ID and payload."""
+        """Player: submit one action and wait for its result. Omit match_id to use your assigned match and omit request_id to derive it from the revision and action. On timeout use wait_for_command with the returned command ID."""
         caller = request_caller()
         principal = caller.principal
         if not isinstance(principal, PlayerPrincipal):
             raise AuthorizationError(ErrorCode.PERMISSION_DENIED, "A player slot is required")
         if adapter is None or adapter.matches is None:
             raise AuthorizationError(ErrorCode.RUNTIME_UNAVAILABLE, "MCP adapter is unavailable")
+        match_id = resolve_match_id(match_id)
+        if request_id is None:
+            # An identical retry must find the original command, even after reconnecting.
+            request_id = uuid5(
+                match_id,
+                f"aw2-mcp-play-action:{principal.player_slot.value}:"
+                f"{principal.authorization_generation}:{expected_revision}:"
+                f"{action.model_dump_json()}",
+            )
         async with client(Permission.PLAY, match_id) as sdk:
             receipt = await sdk.submit(match_id, expected_revision, action, request_id=request_id)
             result = await wait_for_command_result(

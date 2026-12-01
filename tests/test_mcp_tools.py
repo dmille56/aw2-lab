@@ -532,9 +532,10 @@ async def test_lifecycle_schema_validation_and_no_side_effects(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize("brief_format", ["standard", "compact"])
+@pytest.mark.parametrize("explicit_ids", [True, False])
 @run_async_test
 async def test_play_action_returns_committed_brief_and_reconciles_timeout(
-    memory, tmp_path, monkeypatch, brief_format
+    memory, tmp_path, monkeypatch, brief_format, explicit_ids
 ):
     app, runtime, _, match_id, _, bridge = await setup(memory, tmp_path, monkeypatch)
     release = asyncio.Event()
@@ -560,21 +561,35 @@ async def test_play_action_returns_committed_brief_and_reconciles_timeout(
     monkeypatch.setattr(runtime_module, "MoveWaitActionExecutor", Executor)
     monkeypatch.setattr(runtime_module, "EndTurnActionExecutor", Executor)
     args = {
-        "match_id": str(match_id),
         "expected_revision": 1,
-        "request_id": str(uuid4()),
         "action": {"kind": "move_wait", "unit_id": "1", "path": []},
         "timeout_seconds": 0.2,
     }
+    if explicit_ids:
+        args.update(match_id=str(match_id), request_id=str(uuid4()))
     if brief_format == "compact":
         args["format"] = brief_format
     try:
         async with mounted(app, monkeypatch) as (call, _, _):
             assert (await call("play_action", args, letter="o"))["isError"]
+            denied = await call("play_action", {**args, "match_id": str(uuid4())})
+            assert denied["structuredContent"]["error"]["code"] == "permission_denied"
+            if not explicit_ids:
+                assert payload(await call("get_state"))["summary"]["match_id"] == str(match_id)
+                assert payload(await call("get_turn_brief"))["revision"] == 1
+                required = await call("get_state", letter="o")
+                assert required["structuredContent"]["error"]["code"] == "invalid_request"
             pending = payload(await call("play_action", args))
             assert pending["timed_out"] and pending.get("turn_brief") is None
             command_id = pending["command"]["command_id"]
             release.set()
+            if not explicit_ids:
+                command = payload(await call("wait_for_command", {"command_id": command_id}))
+                assert command["command"]["status"] == "completed"
+                assert (
+                    payload(await call("get_command", {"command_id": command_id}))
+                    == (command["command"])
+                )
             completed = payload(await call("play_action", {**args, "timeout_seconds": 2}))
             assert completed["command"]["command_id"] == command_id
             assert completed["command"]["status"] == "completed"

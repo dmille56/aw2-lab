@@ -171,6 +171,34 @@ def test_move_wait_rejects_invalid_route_before_input(memory) -> None:
         )
 
 
+def test_move_wait_rejects_friendly_occupied_destination_before_input(memory) -> None:
+    match_id = uuid4()
+    tracker = MatchObservationTracker(match_id)
+    state = decode_snapshot(snapshot(memory))
+    battle = state.battle.value
+    assert battle is not None
+    source, occupant = battle.units
+    battle = replace(
+        battle,
+        units=(source, replace(occupant, army_slot=source.army_slot, x=1, y=0)),
+    )
+    observation = tracker.commit_boundary(
+        replace(state, battle=replace(state.battle, value=battle))
+    )
+    unit_id = next(
+        item.identity_id
+        for item in observation.unit_identities
+        if item.reference == source.reference
+    )
+
+    with pytest.raises(CommandRejected, match="destination is occupied by a friendly unit"):
+        asyncio.run(
+            MoveWaitActionExecutor(cast(ActionNavigator, None), tracker).execute(
+                _request(match_id, unit_id, ((1, 0),)), observation
+            )
+        )
+
+
 def test_move_wait_rejects_unavailable_unit_before_input(memory) -> None:
     match_id = uuid4()
     tracker = MatchObservationTracker(match_id)

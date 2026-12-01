@@ -334,6 +334,8 @@ def test_pi_hosts_keep_credentials_and_histories_separate(tmp_path, monkeypatch)
         assert token not in config and "${AW2_PLAYER_TOKEN}" in config
         assert (directory / "agent/auth.json").is_symlink()
         assert "--no-builtin-tools" in command and "--no-context-files" in command
+        pacing = directory / "agent/aw2-tool-pacing.js"
+        assert pacing.is_file() and str(pacing) in command
     assert commands[0] != commands[1]
 
 
@@ -853,6 +855,7 @@ async def test_ai_host_continues_a_turn_aw2_left_open(
     log = tmp_path / PlayerSlot.SLOT_1.value / "turn-1.jsonl"
     assert log.exists()
     output = capsys.readouterr().out.splitlines()
+    assert ("AI turn limit reached (--max-ai-turns=1)." in output) is (expected_error is None)
     summaries = [line for line in output if "Timing:" in line]
     if outcome == "rollback_then_end":
         rendered = [line for line in output if "Calling" in line]
