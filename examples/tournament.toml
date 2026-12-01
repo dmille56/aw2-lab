@@ -6,3 +6,4 @@ models = [
     "openai-codex/gpt-6-luna",
 ]
 seed = 42
+day_limit = 20
