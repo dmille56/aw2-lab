@@ -155,6 +155,7 @@ class TurnTiming:
     pi_other: float = 0
     state_check: float = 0
     cost: InferenceCost = field(default_factory=InferenceCost)
+    reported_model: str | None = None
 
     @contextmanager
     def measure_state_check(self) -> Iterator[None]:
@@ -188,7 +189,12 @@ class TurnTiming:
 
 @contextmanager
 def time_ai_turn(
-    mode: LogMode | None, prefix: str, *, match_cost: InferenceCost | None = None
+    mode: LogMode | None,
+    prefix: str,
+    *,
+    configured_model: str | None = None,
+    token: str = "",
+    match_cost: InferenceCost | None = None,
 ) -> Iterator[TurnTiming | None]:
     if mode is None:
         yield None
@@ -199,7 +205,12 @@ def time_ai_turn(
         yield timing
     finally:
         elapsed = monotonic() - started
-        print(f"{prefix} Timing: {timing.summary(elapsed)}", flush=True)
+        summary = f"{prefix} Timing: {timing.summary(elapsed)}"
+        if timing.reported_model is not None:
+            summary += f" · AI model: {_display(timing.reported_model, token)}"
+        elif configured_model is not None:
+            summary += f" · AI model: {_display(configured_model, token)} (configured)"
+        print(summary, flush=True)
         if match_cost is not None:
             match_cost.add(timing.cost)
             print(
@@ -238,6 +249,7 @@ class _AttemptLog:
         self.message_start: float | None = None
         self.first_tool_start: float | None = None
         self.cost = InferenceCost()
+        self.reported_model: str | None = None
         self.response_ids: set[str] = set()
         self.response_pending = False
 
@@ -251,6 +263,8 @@ class _AttemptLog:
 
     def record_timing(self, timing: TurnTiming) -> None:
         timing.cost.add(self.cost)
+        if self.reported_model is not None:
+            timing.reported_model = self.reported_model
         if self.process_bounds is None:
             return
         start, end = self.process_bounds
@@ -313,6 +327,14 @@ class _AttemptLog:
                 if not isinstance(response_id, str) or response_id not in self.response_ids:
                     if isinstance(response_id, str) and response_id:
                         self.response_ids.add(response_id)
+                    provider, model = message.get("provider"), message.get("model")
+                    if (
+                        isinstance(provider, str)
+                        and provider.strip()
+                        and isinstance(model, str)
+                        and model.strip()
+                    ):
+                        self.reported_model = f"{provider}/{model}"
                     self.cost.record(message)
                     if self.on_cost is not None:
                         self.on_cost(self.cost, False)

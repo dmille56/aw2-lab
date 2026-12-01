@@ -321,9 +321,11 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     events. ROM-independent tests cover accumulation across turns, retries,
     and two AI slots, as well as duplicate events and unavailable costs.
 
-*** TODO Show the model used at the end of each AI turn
+*** DONE Show the model used at the end of each AI turn
     In both =--ai-log= modes, include the provider and model ID in the
     end-of-turn summary so players can tell which model took the turn.
+    Use the last provider and model ID reported by Pi across attempts and label
+    the configured model when response metadata is unavailable.
 
 *** IN-PROGRESS Keep the match running when a player acts immediately after an AI turn
     In the 2026-11-23 =aw2-lab play= session, Player 2's End Turn completed at

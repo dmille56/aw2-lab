@@ -436,7 +436,9 @@ async def ai_player(
             turn_prefix = f"{turn_label}]"
             if log_mode:
                 turn_prefix = color_ai_log_prefix(turn_prefix, own_slot)
-            with time_ai_turn(log_mode, turn_prefix, match_cost=budget.cost) as timing:
+            with time_ai_turn(
+                log_mode, turn_prefix, configured_model=model, token=token, match_cost=budget.cost
+            ) as timing:
                 for attempt in range(1, attempts + 1):
                     if attempt == 1:
                         instruction = FIRST_TURN_INSTRUCTION

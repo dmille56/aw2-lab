@@ -619,7 +619,7 @@ def _turn_state(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("mode", ["summary", "details", None])
-async def test_pi_cost_accumulates_across_turns_slots_and_retries(
+async def test_pi_turn_summaries_report_cost_and_model_across_slots_and_retries(
     tmp_path, monkeypatch, capsys, mode
 ):
     from aw2_lab.match_contract import MatchLifecycle
@@ -648,12 +648,22 @@ async def test_pi_cost_accumulates_across_turns_slots_and_retries(
     def end(assistant):
         return {"type": "message_end", "message": assistant}
 
-    first = message("one", {"total": 0.012345, "cacheRead": 0.001})
+    first = {
+        **message("one", {"total": 0.012345, "cacheRead": 0.001}),
+        "provider": "test",
+        "model": "initial",
+    }
+    retry = {**message("two", {"total": 0.003}), "provider": "test", "model": "resolved"}
+    second_slot = {
+        **message("three", {"total": 0, "totalFromProvider": True}),
+        "provider": "other",
+        "model": "vendor/model-v2",
+    }
     responses = iter(
         [
             [{"type": "message_update", "message": first}, end(first), end(first)],
-            [end(message("two", {"total": 0.003})), {"type": "turn_end", "message": first}],
-            [end(message("three", {"total": 0, "totalFromProvider": True}))],
+            [end(retry), {"type": "turn_end", "message": first}],
+            [end(second_slot)],
             [
                 end(message("four", {})),
                 end(message("five", {"total": 0, "totalFromProvider": False})),
@@ -688,7 +698,7 @@ async def test_pi_cost_accumulates_across_turns_slots_and_retries(
             match_id=match_id,
             base_url="http://test",
             run_dir=tmp_path,
-            model="test/model",
+            model=f"test/configured-{slot.value}",
             executable="pi",
             thinking="low",
             timeout=5,
@@ -701,9 +711,21 @@ async def test_pi_cost_accumulates_across_turns_slots_and_retries(
         assert recorded_slot is slot
         assert cost.display() == ("$0.015345", "$0.000000", "unavailable")[turn - 1]
 
-    lines = [
-        line for line in capsys.readouterr().out.splitlines() if "Cost (estimated USD)" in line
+    output = capsys.readouterr().out.splitlines()
+    summaries = [line for line in output if " Timing: " in line]
+    expected_models = [
+        ("[AI 1 · Day 1 · Turn 1]", "test/resolved"),
+        ("[AI 2 · Day 1 · Turn 2]", "other/vendor/model-v2"),
+        ("[AI 1 · Day 1 · Turn 3]", "test/configured-slot_1 (configured)"),
     ]
+    if mode is None:
+        assert summaries == []
+    else:
+        for summary, (prefix, model) in zip(summaries, expected_models, strict=True):
+            assert summary.startswith(f"{prefix} Timing: ")
+            assert summary.endswith(f" · AI model: {model}")
+
+    lines = [line for line in output if "Cost (estimated USD)" in line]
     assert lines == (
         [
             "[AI 1 · Day 1 · Turn 1] Cost (estimated USD): turn $0.015345, match total $0.015345",

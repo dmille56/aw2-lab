@@ -76,7 +76,9 @@ in the launcher's terminal. Each event line identifies the AI player, game
 day, turn, and retry attempt. The turn summary splits total elapsed time
 across all attempts into launcher work (including log drain), Pi startup,
 model activity, tool execution, other Pi time, and the final state checks.
-Concurrent tools count once in the summary. Use
+Concurrent tools count once in the summary. Both log modes show the last
+provider and model ID reported by Pi during the turn, or label the configured
+model when Pi supplies no model identity. Use
 `--ai-log details` to include bounded tool arguments, results, thinking
 durations, and thinking text when the model provider exposes it to Pi.
 Pi event timings are estimates based on when the follower reads the log.
