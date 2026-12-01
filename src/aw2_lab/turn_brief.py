@@ -22,9 +22,11 @@ from aw2_lab.capture_rules import (
     CAPTURE_UNIT_TYPES,
     capture_finishes,
 )
+from aw2_lab.co_power_brief import PowerBrief, build_power_brief
 from aw2_lab.match_contract import ContractModel, Coordinate, MatchLifecycle, PlayerSlot, Revision
 from aw2_lab.match_observation import ActionReadiness, IdentityStatus, has_unsettled_map_cursor
 from aw2_lab.production_rules import PRODUCTION_BY_TERRAIN
+from aw2_lab.rom_profile import AW2_US_REVISION_0
 from aw2_lab.state_model import BattleState, UnitState, ValueStatus, Weather
 
 
@@ -72,6 +74,7 @@ class TurnBrief(ContractModel):
     cursor_recovery_available: bool = False
     day: int | None = None
     funds: int | None = None
+    co_power: PowerBrief | None = None
     ready_units: tuple[BriefUnit, ...] = ()
     opposing_targets: tuple[BriefUnit, ...] = ()
     empty_facilities: tuple[EmptyFacility, ...] = ()
@@ -110,6 +113,7 @@ class CompactTurnBrief(ContractModel):
     cursor_recovery_available: bool
     day: int | None = None
     funds: int | None = None
+    co_power: PowerBrief | None = None
     ready_units: tuple[UnitRow, ...]
     opposing_targets: tuple[UnitRow, ...]
     empty_facilities: tuple[FacilityGroup, ...]
@@ -194,6 +198,7 @@ def compact_turn_brief(brief: TurnBrief, *, state: StateResponse | None = None) 
         cursor_recovery_available=brief.cursor_recovery_available,
         day=brief.day,
         funds=brief.funds,
+        co_power=brief.co_power,
         ready_units=tuple(map(unit_row, brief.ready_units)),
         opposing_targets=tuple(map(unit_row, brief.opposing_targets)),
         empty_facilities=tuple(
@@ -334,6 +339,13 @@ def build_turn_brief(
             "turn_ready": True,
             "day": battle.day,
             "funds": player.funds,
+            "co_power": (
+                build_power_brief(player)
+                if battle.co_effects_enabled.status is ValueStatus.AVAILABLE
+                and battle.co_effects_enabled.value is True
+                and observation.game_state.context.rom_profile == AW2_US_REVISION_0
+                else None
+            ),
             "ready_units": tuple(map(describe, ready)),
             "opposing_targets": tuple(map(describe, enemies)),
             "empty_facilities": tuple(facilities),

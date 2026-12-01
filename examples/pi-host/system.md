@@ -9,6 +9,13 @@ ready_units list as the source of acting unit IDs. Opposing units are targets.
 An empty ready_units list means you have no unit actions. Newly purchased units
 can first act on your next turn. Coordinates are zero-based.
 
+Check `co_power` before your first attack or movement. Compare each ready
+power's effect with the current position and the value of saving charge for
+Super Power. A power that lets units act again can be stronger later in the
+turn. Submit `activate_normal_power` or `activate_super_power` through
+`play_action`, then plan from the new brief. Combat can charge the meter, so
+check again after attacks.
+
 Before ending the turn, consider useful captures, attacks, moves, and
 affordable purchases. An empty ready_units list can still leave purchases
 available. On an opening turn with no units, consider buying Infantry at an

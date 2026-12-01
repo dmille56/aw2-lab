@@ -246,7 +246,7 @@ def register_tools(server: FastMCP, adapter: MCPAdapterRuntime | None) -> None:
         contract_version: int = 1,
         format: BriefFormat = "standard",
     ) -> Annotated[types.CallToolResult, RootModel[TurnBrief | CompactTurnBrief]]:
-        """Player: read your ready units, affordable production, and observed opponents at one revision. Pass a ready unit ID for movement paths, capture tiles, attack options, and visible enemy replies when rules and visibility are known."""
+        """Player: read your ready units, affordable production, CO Power readiness, and observed opponents at one revision. Pass a ready unit ID for movement paths, capture tiles, attack options, and visible enemy replies when rules and visibility are known."""
         principal = request_caller().principal
         if not isinstance(principal, PlayerPrincipal):
             raise AuthorizationError(ErrorCode.PERMISSION_DENIED, "A player slot is required")

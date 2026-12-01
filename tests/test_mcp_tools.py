@@ -185,6 +185,38 @@ async def test_turn_brief_binds_read_only_choices_to_the_authenticated_slot(
         assert compact_plan.opposing_targets[0][0] == "2"
         assert compact_plan.reachable_tiles is not None
         assert ((1, 0), ((1, 0),), True) in compact_plan.reachable_tiles
+        assert compact_plan.co_power is None
+        andy = replace(
+            player,
+            power_meter=ObservedValue(ValueStatus.AVAILABLE, 30_200),
+            power_use_counter=ObservedValue(ValueStatus.AVAILABLE, 0),
+        )
+        power_battle = replace(
+            battle,
+            co_effects_enabled=ObservedValue(ValueStatus.AVAILABLE, True),
+            players=(andy, *battle.players[1:]),
+        )
+        power_plan = build_turn_brief(with_battle(power_battle), PlayerSlot.SLOT_1)
+        power = compact_turn_brief(power_plan).co_power
+        assert power == power_plan.co_power and power is not None
+        assert power.normal is not None and power.normal.ready and power.normal.threshold == 27_000
+        assert "2 HP" in power.normal.effect
+        assert not power.super.ready and power.super.threshold == 54_000
+
+        for active, ready in ((0, True), (2, False)):
+            powered_andy = replace(
+                andy, active_power=active, power_meter=ObservedValue(ValueStatus.AVAILABLE, 54_000)
+            )
+            charged_battle = replace(power_battle, players=(powered_andy, *battle.players[1:]))
+            brief = build_turn_brief(with_battle(charged_battle), PlayerSlot.SLOT_1)
+            assert brief.co_power is not None and brief.co_power.super.ready is ready
+
+        sturm = replace(andy, co_id=10, power_meter=ObservedValue(ValueStatus.AVAILABLE, 90_000))
+        sturm_battle = replace(power_battle, players=(sturm, *battle.players[1:]))
+        sturm_brief = build_turn_brief(with_battle(sturm_battle), PlayerSlot.SLOT_1)
+        assert sturm_brief.co_power is not None and sturm_brief.co_power.normal is None
+        assert sturm_brief.co_power.super.ready
+
         assert ("2", (1, 1), (1, 0), True) in (compact_plan.attack_options or ())
         assert ((0, 0), ("2",)) in (compact_plan.enemy_replies or ())
 

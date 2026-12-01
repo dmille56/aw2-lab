@@ -82,6 +82,13 @@ the 20-point capture. `finishes_this_turn` predicts an in-place
 is uncertain under the observed rules. Moving away loses that unit's
 capture progress.
 
+When CO Powers are enabled and readiness can be calculated, `co_power` includes
+the current meter, active state (0 inactive, 1 normal, 2 Super), and a
+`normal` and `super` option with readiness, required charge, and a short
+effect description. Sturm has only a Super option. Use `activate_normal_power`
+or `activate_super_power` through `play_action` for a ready option and read the
+updated brief before planning further actions.
+
 With a ready unit selected and rules and visibility available, `attack_options`
 lists targets and firing tiles, including stationary attacks. Compact rows are
 `[target_unit_id, target_tile, firing_tile, counterfire_possible]`. The flag
