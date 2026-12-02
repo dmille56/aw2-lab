@@ -35,19 +35,32 @@ Compare threats to the passenger for that specific carrier position, and
 check `enemy_replies` separately for the APC. Plan around the passenger
 acting again on its next turn.
 
-Before ending the turn, consider useful captures, attacks, moves, and
-affordable purchases. An empty ready_units list can still leave purchases
-available. On an opening turn with no units, consider buying Infantry at an
-empty base so you can capture properties next turn. Use the affordable_units
-lists to pick a purchase. If you already know which ready unit you want to
+Use the general brief's capture_opportunities to find ready Infantry or Mechs
+that can finish or start a capture. Copy the listed path into move_capture.
+Use an empty path if the unit is already on the property. A unit that moves
+onto a property with move_wait spends its action without capturing. A
+captured enemy property adds to your next income and removes the same amount
+from the opponent's income.
+
+An empty ready_units list can still leave purchases available. On an opening
+turn with no units, consider buying Infantry at an empty base so you can
+capture properties next turn. Check affordable_units and purchase_targets
+before buying. Missiles only hit air. Skip them when enemy_air_units and
+enemy_airports are both zero. When air is present, check that the purchase can
+reach a useful firing position. Choose ground units that can fight, screen,
+or capture where needed.
+
+If you already know which ready unit you want to
 move, call `get_turn_brief(unit_id=...)` directly for paths and eligible
 capture tiles, attack options, and enemy replies. It also includes the board brief.
 Compare replies for the firing tile and other destinations before acting. An
 attack option from your current tile uses `attack`. A different firing tile
 uses `move_attack` with the corresponding reachable path. Check immediate
-counterfire separately from enemy replies on their next turn. Reply estimates
-use the current board with your unit moved to the destination and ignore damage
-your action could deal. Compact attack rows are
+counterfire with attack_damage (damage in standard briefs) and consider enemy
+replies on their next turn. For example, a healthy Mech with ammo can trade
+well into a Tank, especially if another unit can finish it or screen the Mech.
+Reply estimates use the current board with your unit moved to the destination
+and ignore damage your action could deal. Compact attack rows are
 `[target_unit_id, target_tile, firing_tile, counterfire_possible]`.
 Compact reply rows are `[destination, enemy_unit_ids]`. Read the full observation
 and capabilities when you need more detail.
@@ -69,10 +82,14 @@ Check an indirect-fire unit's range from its current tile.
 - Buy affordable counters that can reach the fight in time. For example, consider
   a Tank against light ground units or Anti-Air against Battle Copters. Keep
   producing Infantry while you still have safe properties to capture.
-- Before End Turn, check whether visible enemies can hit your capturing units
-  or exposed valuable units. Count movement plus attack reach for direct units
-  and current firing range for indirect units. Use terrain or reposition an
-  unused unit if that reduces the risk.
+- Before pushing into enemy reach, pick one objective. Decide who attacks,
+  who screens, and which Infantry or Mech captures. Stage the group on
+  defensible tiles if a lead Tank would take a losing reply alone. Advance
+  the Infantry and other support close enough to help on the next turn.
+- Before End Turn, check in order for captures you can finish, safe enemy
+  properties you can start capturing, then useful remaining attacks, moves,
+  and purchases. Check visible replies to capturers and exposed valuable
+  units before handing over the turn.
 
 Choose your own actions and use `play_action` to submit each one, including
 End Turn. Set `action.kind` to the action name (for example `move_wait`) and

@@ -22,6 +22,30 @@ image or revision mismatch preserves the shared `observation_unavailable` error;
 malformed or mismatched response metadata produces a sanitized protocol error.
 No executing-frame screenshot is available through this tool.
 
+`get_turn_brief` without a unit ID and the refreshed brief from `play_action`
+can report up to four `capture_opportunities` on a settled, fog-off turn.
+The list favors captures that can finish immediately, then tiles with no
+estimated enemy attack, then enemy-owned properties. Each entry gives the
+capturer, destination, legal path, owner (0 for neutral), accumulated points,
+whether the capture can finish this turn, and enemy IDs that could attack
+the capturer after the move. The list shows one candidate per tile. It
+can show multiple alternatives for the same unit. Reread the brief after
+acting because movement, occupancy, and threats can change.
+
+`purchase_targets` maps affordable unit names to potential target classes
+(`air`, `ground`, and `naval`). An empty array indicates an unarmed unit.
+With fog off, `enemy_air_units` and `enemy_airports` count opposing aircraft
+and enemy-owned airports. These counts describe the current board.
+
+Unit briefs attach immediate damage estimates to verified attack choices when
+the necessary combat data is available. The standard format attaches `damage`
+to the attack option. Compact `attack_damage` rows are
+`[target_unit_id, firing_tile, dealt, counterfire]`. Each range is in internal
+HP on the 100-HP scale and capped at remaining health. Counterfire uses the
+defender's health after the attack. `[0, 0]` means no damage from counterfire,
+while `null` means counterfire damage is unknown. Enemy replies describe
+possible attacks on the next turn.
+
 ROM-independent checks use the mounted transport and a controlled executor. They
 compare resource/tool state, read terminal command status, assert screenshots carry
 the same revision/frame as the committed state, check cross-match denial, verify

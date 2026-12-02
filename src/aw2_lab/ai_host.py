@@ -33,6 +33,13 @@ If finishes_this_turn is true, an in-place move_capture with an empty path
 can finish it. If that flag is absent, the outcome is unknown. Moving away
 forfeits points_captured.
 
+capture_opportunities rows are [unit_id, tile, path, owner_slot,
+points_captured, finishes_this_turn, enemy_unit_ids]. Owner 0 is neutral.
+An empty enemy_unit_ids list means no reply was found on the current board.
+attack_damage rows are [target_unit_id, firing_tile, dealt, counterfire].
+Damage ranges are [minimum, maximum] on the 100-internal-HP scale, and null
+counterfire means it could not be estimated.
+
 Tiles in compact replies are [x, y]. For action arguments, use the tool schema's
 {"x": x, "y": y} objects. Copy every step in the path, excluding the starting
 tile. Use the same action payload, revision, and request ID choice when retrying.

@@ -1045,31 +1045,107 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     completed turns, rejections and rollbacks alongside the board measures.
     These are proposed comparisons. Alternative outcomes are estimates.
 
-*** TODO Analyze tactical mistakes in the latest aw2-lab play run
-    Identify the reported =aw2-lab play= match and reconstruct the relevant
-    turns from the command journal, model turn logs, and committed checkpoints.
-    Record the day, slot, revision, what the model saw, and the legal choices
-    it had. Check whether each miss came from missing information, an action
-    failure, or the model's decision.
-    - [ ] Prioritize missed captures of enemy properties. Check whether an
-      Infantry or Mech could start or finish a capture and survive the likely
-      reply. Quantify the timing and income swing from gaining the property
-      and denying its income to the opponent.
-    - [ ] Review why a full-HP Mech passed up an attack on a full-HP Tank.
-      Compare the attack with the chosen action using expected damage,
-      counterfire, terrain, and follow-up threats.
-    - [ ] Review the Missiles purchase on a board with no air units. Missiles
-      can only attack air units. Check for a credible upcoming air threat and
-      compare what the same funds could have bought for the current position.
-    - [ ] Review where Tanks advanced ahead of Infantry or other support.
-      Compare the piecemeal advance with staging units for a coordinated push,
-      accounting for enemy counterattacks, capture opportunities, and losses.
-    - [ ] Rank changes that could help less capable models, such as a short
-      end-turn checklist, surfaced capture and attack opportunities, purchase
-      hints tied to enemy unit types, and a simple staging cue for mixed-unit
-      pushes. Propose isolated checkpoint replays with the same model and
-      budget for baseline and candidate. Measure capture progress and income,
-      combat trades after the reply, purchase relevance, and losses on the push.
+*** DONE Analyze tactical mistakes in the latest aw2-lab play run
+    The December 1 Little Island match (=2ae079ad-39c1-48c2-8412-ccd753678777=)
+    ended in a day-15 draw at r243. Both slots played Andy. Red (slot 1) used
+    =openai-codex/gpt-6-luna= at medium thinking and Blue (slot 2) used
+    =openrouter/deepseek/deepseek-v4-flash= at high. Both finished with seven
+    properties and 7,000 income per day. Findings use revisions before the
+    named action. They come from both slots' compact turn logs, the journal
+    (241 completed gameplay commands, 23 rejections, one rollback), and the
+    decoded committed checkpoints. Legal alternatives and projected outcomes
+    below are offline reconstructions.
+
+    - Enemy properties were the clearest missed opportunity. On Blue day 11,
+      Infantry 10 moved onto Red's city at (8,5) with =move_wait= at r192.
+      Infantry 3 could have moved from (9,7) directly onto Red's vacant city
+      at (10,7) at r191. Instead it moved to (8,7), and Infantry 7 could still
+      reach (10,7) when Blue ended the turn at r193. Both cities had a legal
+      10-point start and no immediate Red attack in the reconstructed
+      position. Red's journaled day-12 reply hit the forward Tanks and left
+      both cities alone. Full-HP capturers could have finished on Blue day 12
+      if the reply stayed the same. Holding both would change daily income
+      from 7,000 each to 9,000 for Blue and 5,000 for Red, a 4,000-per-day swing
+      starting day 13. Infantry 10 stayed on (8,5) through the draw with zero
+      capture progress, including safe chances to start on days 13 and 14.
+      Blue never asked for these capturers' unit briefs on day 11. Its r192
+      rejections involved a blocked destination and a nonadjacent path step,
+      both for =move_wait=. The corrected move went through. General briefs
+      show captures already in progress, and the unrequested unit briefs would
+      have shown the legal starts.
+    - Red passed up attacks on Tanks that displayed 10 HP. The checkpoint
+      scan found no legal attack with both units at exactly 100 internal HP.
+      On day 8 r106, full-health Mech 8 waited on woods at (7,6) with three
+      ammo. Its brief offered a move to (9,6) and a shot at Tank 16
+      (93 internal HP) on road at (9,5). With no active power, the local
+      damage table gives 55–64 internal HP dealt and about 21–31 back.
+      That is a favorable immediate trade. The firing tile also loses two
+      terrain stars and had four potential replies, including a second Tank.
+      On day 9 Red saw two shots from the same road tile at r133 and ended
+      at r135 with the Mech unused. Tank 19 (97 internal HP) on plains would
+      take about 49–57, return about 28–39, and leave the Mech exposed to
+      Tank 16. Both opportunities were visible and neither was attempted.
+      On day 10 r154–r157, Red did coordinate Tank 14 and Mech 8 to kill
+      Tank 19, a positive control for evaluating advice about follow-up.
+    - Red spent 12,000 of 12,600 on Missiles on day 10 r161. The brief showed
+      11 enemy Infantry, two Tanks, and one Artillery, plus both empty Red
+      bases. Little Island had zero airports and ports, and no air unit
+      appeared in the run. The ground-only matchup was visible from the
+      opposing roster. The purchase list gave prices and omitted target
+      classes. Missiles fired zero shots and Blue killed them on day 15
+      r238. A 7,000 Tank and 3,000 Mech could have used the two open bases
+      and left 2,600, with both able to act on Red's next turn.
+    - Blue's armor won several local fights while its Infantry stopped
+      converting ground into income. On day 11 r186, Tank 16 killed Mech 8
+      from the road at (6,7), and Tank 25 hit Artillery 24 at r187. Tank 16's
+      logged brief exposed the Artillery reply. On day 12 Red used Artillery
+      to cut Tank 16 from 80 to 18 internal HP, then healed its own Tank
+      and used it to finish Tank 16. By the end of the push, Blue's Infantry
+      had two uncontested captures within reach. Blue bought five more Tanks
+      from days 11–15 and never started those captures. A candidate keeps
+      the available Mech kill and pairs the push with both capture starts.
+      Compare firing from (7,6) woods with the road attack. Both tiles are
+      within the Artillery's range, so also test staging the Tank by the
+      capturers and forgoing the kill.
+      Compare this with Red's day-15 r234 push. Tank 36 advanced alone to
+      (6,6), did 56 internal HP to Artillery 27 without counterfire, and
+      lost 47 to Tank 31's ensuing attack. Its brief showed three enemy
+      Tanks with a reply. Red left Tank 30 at (3,7). On the last day, compare
+      a same-turn follow-up or screen with declining the exposed attack.
+
+    Ranked changes and replay acceptance
+    1. Put the best few capture starts and finishes in the general brief.
+       Show unit, tile, owner, points, legal path, and reachable enemy
+       threats. Before End Turn, cue the model to check finishes, then safe
+       enemy-property starts, then remaining attacks or purchases. Include
+       the income swing in the prompt. Compare r191–r193 through Blue day 12
+       for capture starts, completions, and projected next-day income.
+    2. Label the targets each purchase can hit. Flag Missiles as air-only
+       and make the no-air/no-airport condition explicit when visibility and
+       map data support it. Compare r161 for spending on units with a target
+       or practical role over the next two turns. Add an air-threat control
+       where buying an air counter can make sense.
+    3. Give the unit brief a compact attack and counterfire forecast using
+       the existing combat tables and observed HP, ammo, terrain, and power
+       state. Keep the strongest next-turn replies beside it. Compare r106
+       and r133 through Blue's reply. Use the r154 Tank/Mech finish as a
+       control. Score price-weighted HP exchanged and surviving unit value.
+    4. Add a short planning cue before the first push. Pick a property or
+       target, decide which units attack, which screen, and which capture,
+       and stage if a valuable unit would otherwise go forward alone.
+       Compare r186 through Red's reply and r234 through the day limit.
+       Score unit losses, armor and Infantry able to support the objective
+       at handoff, and capture progress. Use a short prompt first and test
+       structured support hints separately if the prompt proves insufficient.
+
+    Compare the current prompt and each candidate on isolated copies of the
+    same checkpoint. Keep the model, thinking level, compact profile, turn
+    budget, and opponent reply policy fixed within each comparison. Use
+    recorded replies where legal and a predetermined fallback when the
+    candidate changes the board. Start with the two recorded models and
+    repeat each variant at least twice. Record voluntary turn completion,
+    tool calls, rejections, rollbacks, and tokens alongside board outcomes.
+    The analysis used the recorded runs. The candidate replays remain proposed.
 
 ** DONE Investigate APC actions failing during human play
    In the latest =aw2-lab play= session, on day 13 the APC could not move and

@@ -23,12 +23,15 @@ from aw2_lab.capture_rules import (
     capture_finishes,
 )
 from aw2_lab.co_power_brief import PowerBrief, build_power_brief
+from aw2_lab.combat_forecast import CombatForecast, DamageRange, displayed_hp
 from aw2_lab.match_contract import ContractModel, Coordinate, MatchLifecycle, PlayerSlot, Revision
 from aw2_lab.match_observation import ActionReadiness, IdentityStatus, has_unsettled_map_cursor
 from aw2_lab.production_rules import PRODUCTION_BY_TERRAIN
 from aw2_lab.rom_profile import AW2_US_REVISION_0
-from aw2_lab.state_model import BattleState, UnitState, ValueStatus, Weather
+from aw2_lab.state_model import BattleState, PropertyState, UnitState, ValueStatus, Weather
 from aw2_lab.transport_rules import can_carry, free_capacity
+
+TargetClass = Literal["ground", "air", "naval"]
 
 
 class BriefUnit(ContractModel):
@@ -55,11 +58,27 @@ class ReachableTile(ContractModel):
     can_capture: bool
 
 
+class CaptureOpportunity(ContractModel):
+    unit_id: str
+    tile: Coordinate
+    path: tuple[Coordinate, ...]
+    owner_slot: int
+    points_captured: int
+    finishes_this_turn: bool | None
+    enemy_unit_ids: tuple[str, ...]
+
+
+class DamageForecast(ContractModel):
+    dealt: DamageRange
+    counterfire: DamageRange | None
+
+
 class AttackOption(ContractModel):
     target_unit_id: str
     target: Coordinate
     firing_tile: Coordinate
     counterfire_possible: bool
+    damage: DamageForecast | None = None
 
 
 class EnemyReply(ContractModel):
@@ -96,6 +115,10 @@ class TurnBrief(ContractModel):
     ready_units: tuple[BriefUnit, ...] = ()
     opposing_targets: tuple[BriefUnit, ...] = ()
     empty_facilities: tuple[EmptyFacility, ...] = ()
+    purchase_targets: dict[str, tuple[TargetClass, ...]] | None = None
+    enemy_air_units: int | None = None
+    enemy_airports: int | None = None
+    capture_opportunities: tuple[CaptureOpportunity, ...] | None = None
     movement_unit_id: str | None = None
     reachable_tiles: tuple[ReachableTile, ...] | None = None
     attack_options: tuple[AttackOption, ...] | None = None
@@ -112,6 +135,32 @@ ReplyPosition = tuple[TilePair, TilePair | None]
 UnitRow = tuple[str, str, TilePair, int]
 PurchaseRow = tuple[str, int]
 MovementRow = tuple[TilePair, tuple[TilePair, ...], bool]
+CaptureRow = tuple[str, TilePair, tuple[TilePair, ...], int, int, bool | None, tuple[str, ...]]
+DamageRow = tuple[str, TilePair, DamageRange, DamageRange | None]
+
+_CAPTURE_OPPORTUNITY_LIMIT = 4
+
+_TARGET_CLASSES: dict[MovementType, TargetClass] = {
+    MovementType.FOOT: "ground",
+    MovementType.MECH: "ground",
+    MovementType.TREADS: "ground",
+    MovementType.WHEELS: "ground",
+    MovementType.AIR: "air",
+    MovementType.SHIP: "naval",
+    MovementType.LANDER: "naval",
+}
+_PURCHASE_TARGETS = {
+    profile.name: tuple(
+        sorted(
+            {
+                _TARGET_CLASSES[UNIT_PROFILES[target].movement_type]
+                for target in profile.primary_targets | profile.secondary_targets
+                if target in UNIT_PROFILES  # Submerged targets also have a surfaced entry.
+            }
+        )
+    )
+    for profile in UNIT_PROFILES.values()
+}
 
 
 class FacilityGroup(BaseModel):
@@ -140,6 +189,10 @@ class CompactTurnBrief(ContractModel):
     ready_units: tuple[UnitRow, ...]
     opposing_targets: tuple[UnitRow, ...]
     empty_facilities: tuple[FacilityGroup, ...]
+    purchase_targets: dict[str, tuple[TargetClass, ...]] | None = None
+    enemy_air_units: int | None = None
+    enemy_airports: int | None = None
+    capture_opportunities: tuple[CaptureRow, ...] | None = None
     movement_unit_id: str | None = None
     reachable_tiles: tuple[MovementRow, ...] | None = None
     capture_in_progress: tuple[CaptureProgress, ...] | None = None
@@ -148,6 +201,7 @@ class CompactTurnBrief(ContractModel):
     unload_options: tuple[tuple[str, TilePair, tuple[TilePair, ...]], ...] | None = None
     unload_threats: tuple[tuple[TilePair, TilePair, tuple[str, ...]], ...] | None = None
     attack_options: tuple[tuple[str, TilePair, TilePair, bool], ...] | None = None
+    attack_damage: tuple[DamageRow, ...] | None = None
     enemy_replies: tuple[tuple[TilePair, tuple[str, ...]], ...] | None = None
 
 
@@ -216,6 +270,11 @@ def compact_turn_brief(brief: TurnBrief, *, state: StateResponse | None = None) 
     for facility in brief.empty_facilities:
         menu = tuple((unit.unit_type, unit.cost) for unit in facility.affordable_units)
         facilities.setdefault((facility.facility, menu), []).append(tile_pair(facility.tile))
+    damage = tuple(
+        (option.target_unit_id, tile_pair(option.firing_tile), estimate.dealt, estimate.counterfire)
+        for option in brief.attack_options or ()
+        if (estimate := option.damage) is not None
+    )
 
     return CompactTurnBrief(
         player_slot=brief.player_slot,
@@ -228,6 +287,22 @@ def compact_turn_brief(brief: TurnBrief, *, state: StateResponse | None = None) 
         co_power=brief.co_power,
         ready_units=tuple(map(unit_row, brief.ready_units)),
         opposing_targets=tuple(map(unit_row, brief.opposing_targets)),
+        purchase_targets=brief.purchase_targets,
+        enemy_air_units=brief.enemy_air_units,
+        enemy_airports=brief.enemy_airports,
+        capture_opportunities=tuple(
+            (
+                capture.unit_id,
+                tile_pair(capture.tile),
+                tuple(map(tile_pair, capture.path)),
+                capture.owner_slot,
+                capture.points_captured,
+                capture.finishes_this_turn,
+                capture.enemy_unit_ids,
+            )
+            for capture in brief.capture_opportunities or ()
+        )
+        or None,
         empty_facilities=tuple(
             FacilityGroup(facility=facility, tiles=tuple(tiles), affordable_units=menu)
             for (facility, menu), tiles in facilities.items()
@@ -277,6 +352,7 @@ def compact_turn_brief(brief: TurnBrief, *, state: StateResponse | None = None) 
             if brief.attack_options is not None
             else None
         ),
+        attack_damage=damage or None,
         enemy_replies=(
             tuple(
                 (tile_pair(reply.destination), reply.enemy_unit_ids)
@@ -351,7 +427,7 @@ def build_turn_brief(
             unit_id=identities[unit.reference],
             unit_type=profile.name if profile else f"Unit {unit.unit_type}",
             tile=Coordinate(x=unit.x, y=unit.y),
-            hp=(unit.internal_health + 9) // 10,
+            hp=displayed_hp(unit.internal_health),
         )
 
     facilities = []
@@ -384,6 +460,16 @@ def build_turn_brief(
         and unit.reference in identities
         and not unit.submerged
     )
+    purchase_targets = {
+        unit.unit_type: _PURCHASE_TARGETS[unit.unit_type]
+        for facility in facilities
+        for unit in facility.affordable_units
+    }
+    captures = None
+    if unit_id is None and clear_visibility:
+        captures = _capture_opportunities(
+            battle, ready, enemies, identities, allied_slots, occupied
+        )
     reachable = attacks = replies = repairs = loads = unloads = unload_threats = None
     if selected is not None and clear_visibility:
         carriers = {
@@ -398,8 +484,20 @@ def build_turn_brief(
         routes = _reachable_tiles(battle, selected, occupied, allied_slots, carriers)
         if routes is not None:
             reachable, loads = routes
+            forecast = (
+                CombatForecast(battle)
+                if observation.game_state.context.rom_profile == AW2_US_REVISION_0
+                else None
+            )
             attacks, replies = _tactics(
-                battle, selected, reachable, enemies, identities, allied_slots, occupied
+                battle,
+                selected,
+                reachable,
+                enemies,
+                identities,
+                allied_slots,
+                occupied,
+                forecast=forecast,
             )
             destinations = dict.fromkeys(
                 ((selected.x, selected.y), *((move.tile.x, move.tile.y) for move in reachable))
@@ -423,6 +521,26 @@ def build_turn_brief(
             "ready_units": tuple(map(describe, ready)),
             "opposing_targets": tuple(map(describe, enemies)),
             "empty_facilities": tuple(facilities),
+            "purchase_targets": purchase_targets or None,
+            "enemy_air_units": (
+                sum(
+                    air_profile.movement_type is MovementType.AIR
+                    for unit in battle.units
+                    if unit.army_slot not in allied_slots
+                    and (air_profile := UNIT_PROFILES.get(unit.unit_type)) is not None
+                )
+                if clear_visibility and purchase_targets
+                else None
+            ),
+            "enemy_airports": (
+                sum(
+                    prop.terrain_class == 10 and prop.owner_slot not in allied_slots | {0}
+                    for prop in battle.properties
+                )
+                if clear_visibility and purchase_targets
+                else None
+            ),
+            "capture_opportunities": captures,
             "reachable_tiles": reachable,
             "attack_options": attacks,
             "repair_tiles": repairs,
@@ -432,6 +550,72 @@ def build_turn_brief(
             "enemy_replies": replies,
         }
     )
+
+
+def _capture_opportunities(
+    battle: BattleState,
+    ready: tuple[UnitState, ...],
+    enemies: tuple[UnitState, ...],
+    identities: dict[int, str],
+    allied_slots: set[int],
+    occupied: dict[TilePair, UnitState],
+) -> tuple[CaptureOpportunity, ...]:
+    properties = {
+        (prop.x, prop.y): prop
+        for prop in battle.properties
+        if prop.terrain_class in CAPTURABLE_TERRAINS and prop.owner_slot not in allied_slots
+    }
+    if not properties:
+        return ()
+    options = []
+    for unit in ready:
+        if unit.unit_type not in CAPTURE_UNIT_TYPES:
+            continue
+        routes = _reachable_tiles(battle, unit, occupied, allied_slots, {})
+        if routes is None:
+            continue
+        moves, _ = routes
+        captures = tuple(move for move in moves if move.can_capture)
+        positions = tuple(((move.tile.x, move.tile.y), None) for move in captures)
+        threats = _enemy_threats(
+            battle, unit, positions, enemies, identities, allied_slots, occupied
+        )
+        if threats is None:
+            continue
+        context = observed_rule_context(battle, unit.army_slot)
+        hp = displayed_hp(unit.internal_health)
+        for move, position in zip(captures, positions, strict=True):
+            prop: PropertyState = properties[position[0]]
+            points = 0 if move.path else unit.capture_points
+            finishes = capture_finishes(
+                points=points, hp=hp, terrain_class=prop.terrain_class, context=context
+            )
+            replies = threats[position]
+            opportunity = CaptureOpportunity(
+                unit_id=identities[unit.reference],
+                tile=move.tile,
+                path=move.path,
+                owner_slot=prop.owner_slot,
+                points_captured=points,
+                finishes_this_turn=finishes,
+                enemy_unit_ids=tuple(replies),
+            )
+            rank = (
+                finishes is not True,
+                bool(replies),
+                prop.owner_slot == 0,
+                -points,
+                len(replies),
+                -hp,
+                len(move.path),
+            )
+            options.append((rank, opportunity))
+    best_by_tile: dict[TilePair, CaptureOpportunity] = {}
+    for _, option in sorted(options, key=lambda item: item[0]):
+        best_by_tile.setdefault((option.tile.x, option.tile.y), option)
+        if len(best_by_tile) == _CAPTURE_OPPORTUNITY_LIMIT:
+            break
+    return tuple(best_by_tile.values())
 
 
 def _reachable_tiles(
@@ -627,6 +811,8 @@ def _tactics(
     identities: dict[int, str],
     allied_slots: set[int],
     occupied: dict[TilePair, UnitState],
+    *,
+    forecast: CombatForecast | None,
 ) -> tuple[tuple[AttackOption, ...] | None, tuple[EnemyReply, ...] | None]:
     profile = UNIT_PROFILES[unit.unit_type]
     context = observed_rule_context(battle, unit.army_slot)
@@ -648,20 +834,29 @@ def _tactics(
                     continue
                 distance = _distance(tile, enemy_tile)
                 if profile.minimum_range <= distance <= maximum:
+                    counterfire = (
+                        distance == 1
+                        and not enemy_profile.indirect
+                        and bool(
+                            enemy_profile.available_weapons(
+                                25 if unit.submerged else unit.unit_type, enemy.ammo
+                            )
+                        )
+                    )
+                    exchange = (
+                        forecast.exchange(unit, enemy, tile, counterfire=counterfire)
+                        if forecast is not None
+                        else None
+                    )
                     attacks.append(
                         AttackOption(
                             target_unit_id=enemy_id,
                             target=Coordinate(x=enemy.x, y=enemy.y),
                             firing_tile=coordinate,
-                            counterfire_possible=(
-                                distance == 1
-                                and not enemy_profile.indirect
-                                and bool(
-                                    enemy_profile.available_weapons(
-                                        25 if unit.submerged else unit.unit_type, enemy.ammo
-                                    )
-                                )
-                            ),
+                            counterfire_possible=counterfire,
+                            damage=DamageForecast(dealt=exchange[0], counterfire=exchange[1])
+                            if exchange is not None
+                            else None,
                         )
                     )
 

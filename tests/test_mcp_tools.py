@@ -393,6 +393,76 @@ async def test_turn_brief_binds_read_only_choices_to_the_authenticated_slot(
         assert capture_entries(capturing) == [
             {"unit_id": "1", "tile": [0, 0], "points_captured": 10, "finishes_this_turn": True}
         ]
+        summary_battle = replace(
+            capturing,
+            players=(replace(player, funds=12_600), battle.players[1]),
+            properties=(
+                PropertyState(0, 0, 6, 2),
+                PropertyState(1, 0, 6, 2),
+                PropertyState(0, 1, 14, 1),
+            ),
+        )
+        summary = build_turn_brief(with_battle(summary_battle), PlayerSlot.SLOT_1)
+        assert summary.capture_opportunities is not None
+        finish, start = summary.capture_opportunities
+        assert (finish.owner_slot, finish.points_captured, finish.finishes_this_turn) == (
+            2,
+            10,
+            True,
+        )
+        assert finish.path == ()
+        assert (start.owner_slot, start.points_captured, start.finishes_this_turn) == (2, 0, False)
+        assert tuple((step.x, step.y) for step in start.path) == ((1, 0),)
+        compact_summary = compact_turn_brief(summary)
+        assert compact_summary.capture_opportunities == (
+            ("1", (0, 0), (), 2, 10, True, finish.enemy_unit_ids),
+            ("1", (1, 0), ((1, 0),), 2, 0, False, start.enemy_unit_ids),
+        )
+        assert start.enemy_unit_ids == ("2",)
+        assert compact_summary.purchase_targets is not None
+        assert compact_summary.purchase_targets["Missiles"] == ("air",)
+        assert compact_summary.purchase_targets["APC"] == ()
+        assert compact_summary.enemy_air_units == compact_summary.enemy_airports == 0
+        air_threat = replace(
+            summary_battle,
+            units=(capturing.units[0], replace(opposing, unit_type=17)),
+            properties=(*summary_battle.properties, PropertyState(1, 1, 10, 2)),
+        )
+        air_brief = build_turn_brief(with_battle(air_threat), PlayerSlot.SLOT_1)
+        assert air_brief.enemy_air_units == air_brief.enemy_airports == 1
+        covered = build_turn_brief(
+            with_battle(replace(summary_battle, fog_enabled=fog.fog_enabled)), PlayerSlot.SLOT_1
+        )
+        assert covered.capture_opportunities is None
+        assert covered.enemy_air_units is covered.enemy_airports is None
+        assert covered.purchase_targets == summary.purchase_targets
+
+        base_bonus = ObservedValue(ValueStatus.AVAILABLE, 0)
+        combat_battle = replace(
+            battle,
+            players=tuple(
+                replace(p, attack_bonus=base_bonus, defense_bonus=base_bonus)
+                for p in battle.players
+            ),
+            map=replace(
+                battle.map, tiles=tuple(replace(tile, terrain_class=2) for tile in battle.map.tiles)
+            ),
+            units=(
+                replace(battle.units[0], unit_type=2, ammo=3),
+                replace(opposing, unit_type=5, ammo=9, internal_health=93),
+            ),
+        )
+        forecast = build_turn_brief(with_battle(combat_battle), PlayerSlot.SLOT_1, unit_id="1")
+        assert ("2", (1, 0), (55, 64), (21, 31)) in (
+            compact_turn_brief(forecast).attack_damage or ()
+        )
+        weak_tank = replace(combat_battle.units[1], internal_health=50)
+        lethal = build_turn_brief(
+            with_battle(replace(combat_battle, units=(combat_battle.units[0], weak_tank))),
+            PlayerSlot.SLOT_1,
+            unit_id="1",
+        )
+        assert ("2", (1, 0), (50, 50), (0, 0)) in (compact_turn_brief(lethal).attack_damage or ())
         damaged = replace(
             capturing, units=(replace(capturing.units[0], internal_health=85), opposing)
         )
