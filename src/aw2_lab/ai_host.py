@@ -37,6 +37,9 @@ capture_opportunities rows are [unit_id, tile, path, owner_slot,
 points_captured, finishes_this_turn, enemy_unit_ids]. Owner 0 is neutral.
 An empty enemy_unit_ids list means no reply was found on the current board.
 attack_damage rows are [target_unit_id, firing_tile, dealt, counterfire].
+attack_comparisons rows are [target_unit_id, firing_tile, favored, alternative].
+Each attacker is [unit_id, dealt, counterfire]. Use the unit brief for its path
+and next-turn threats.
 Damage ranges are [minimum, maximum] on the 100-internal-HP scale, and null
 counterfire means it could not be estimated.
 

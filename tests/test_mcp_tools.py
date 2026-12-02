@@ -445,7 +445,7 @@ async def test_turn_brief_binds_read_only_choices_to_the_authenticated_slot(
                 for p in battle.players
             ),
             map=replace(
-                battle.map, tiles=tuple(replace(tile, terrain_class=2) for tile in battle.map.tiles)
+                battle.map, tiles=tuple(replace(tile, terrain_class=5) for tile in battle.map.tiles)
             ),
             units=(
                 replace(battle.units[0], unit_type=2, ammo=3),
@@ -456,6 +456,20 @@ async def test_turn_brief_binds_read_only_choices_to_the_authenticated_slot(
         assert ("2", (1, 0), (55, 64), (21, 31)) in (
             compact_turn_brief(forecast).attack_damage or ()
         )
+        infantry = replace(combat_battle.units[0], reference=999, unit_type=1, x=0, y=1, fuel=3)
+        shared_shot = replace(combat_battle, units=(*combat_battle.units, infantry))
+        general = build_turn_brief(with_battle(shared_shot), PlayerSlot.SLOT_1)
+        assert general.attack_comparisons is not None
+        comparison = general.attack_comparisons[0]
+        assert comparison.favored.unit_id == "1"
+        assert comparison.alternative.unit_id == "999"
+        assert compact_turn_brief(general).attack_comparisons == (
+            ("2", (1, 0), ("1", (55, 64), (21, 31)), ("999", (5, 14), (60, 75))),
+        )
+        spent = replace(
+            shared_shot, units=(*combat_battle.units, replace(infantry, used_this_turn=True))
+        )
+        assert build_turn_brief(with_battle(spent), PlayerSlot.SLOT_1).attack_comparisons is None
         weak_tank = replace(combat_battle.units[1], internal_health=50)
         lethal = build_turn_brief(
             with_battle(replace(combat_battle, units=(combat_battle.units[0], weak_tank))),

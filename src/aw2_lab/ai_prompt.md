@@ -50,6 +50,13 @@ enemy_airports are both zero. When air is present, check that the purchase can
 reach a useful firing position. Choose ground units that can fight, screen,
 or capture where needed.
 
+Before committing a move-attack, check the general brief's attack_comparisons
+for the same target and firing tile. If another ready unit has a better
+exchange from that tile, check its unit brief and next-turn enemy replies
+before deciding. Keep the firing tile free for the better attacker. If the
+planned attack trades poorly, check whether another ready unit can take the
+shot before spending the tile.
+
 If you already know which ready unit you want to
 move, call `get_turn_brief(unit_id=...)` directly for paths and eligible
 capture tiles, attack options, and enemy replies. It also includes the board brief.

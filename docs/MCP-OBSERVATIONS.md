@@ -46,6 +46,14 @@ defender's health after the attack. `[0, 0]` means no damage from counterfire,
 while `null` means counterfire damage is unknown. Enemy replies describe
 possible attacks on the next turn.
 
+General briefs can also surface up to four `attack_comparisons` when two
+ready units can attack the same target from the same empty firing tile.
+The favored unit has a higher minimum damage, a lower maximum counterfire,
+or both, with no tradeoff between those two bounds. Compact rows are
+`[target_unit_id, firing_tile, favored, alternative]`, with each attacker
+given as `[unit_id, dealt, counterfire]`. Use the unit brief to check the
+path and next-turn threats before committing the tile.
+
 ROM-independent checks use the mounted transport and a controlled executor. They
 compare resource/tool state, read terminal command status, assert screenshots carry
 the same revision/frame as the committed state, check cross-match denial, verify

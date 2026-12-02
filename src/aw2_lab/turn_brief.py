@@ -81,6 +81,19 @@ class AttackOption(ContractModel):
     damage: DamageForecast | None = None
 
 
+class AttackTrade(ContractModel):
+    unit_id: str
+    dealt: DamageRange
+    counterfire: DamageRange
+
+
+class AttackComparison(ContractModel):
+    target_unit_id: str
+    firing_tile: Coordinate
+    favored: AttackTrade
+    alternative: AttackTrade
+
+
 class EnemyReply(ContractModel):
     destination: Coordinate
     enemy_unit_ids: tuple[str, ...]
@@ -119,6 +132,7 @@ class TurnBrief(ContractModel):
     enemy_air_units: int | None = None
     enemy_airports: int | None = None
     capture_opportunities: tuple[CaptureOpportunity, ...] | None = None
+    attack_comparisons: tuple[AttackComparison, ...] | None = None
     movement_unit_id: str | None = None
     reachable_tiles: tuple[ReachableTile, ...] | None = None
     attack_options: tuple[AttackOption, ...] | None = None
@@ -137,8 +151,11 @@ PurchaseRow = tuple[str, int]
 MovementRow = tuple[TilePair, tuple[TilePair, ...], bool]
 CaptureRow = tuple[str, TilePair, tuple[TilePair, ...], int, int, bool | None, tuple[str, ...]]
 DamageRow = tuple[str, TilePair, DamageRange, DamageRange | None]
+TradeRow = tuple[str, DamageRange, DamageRange]
+ComparisonRow = tuple[str, TilePair, TradeRow, TradeRow]
 
 _CAPTURE_OPPORTUNITY_LIMIT = 4
+_ATTACK_COMPARISON_LIMIT = 4
 
 _TARGET_CLASSES: dict[MovementType, TargetClass] = {
     MovementType.FOOT: "ground",
@@ -193,6 +210,7 @@ class CompactTurnBrief(ContractModel):
     enemy_air_units: int | None = None
     enemy_airports: int | None = None
     capture_opportunities: tuple[CaptureRow, ...] | None = None
+    attack_comparisons: tuple[ComparisonRow, ...] | None = None
     movement_unit_id: str | None = None
     reachable_tiles: tuple[MovementRow, ...] | None = None
     capture_in_progress: tuple[CaptureProgress, ...] | None = None
@@ -265,6 +283,9 @@ def compact_turn_brief(brief: TurnBrief, *, state: StateResponse | None = None) 
 
     def unit_row(unit: BriefUnit) -> UnitRow:
         return unit.unit_id, unit.unit_type, tile_pair(unit.tile), unit.hp
+
+    def trade_row(trade: AttackTrade) -> TradeRow:
+        return trade.unit_id, trade.dealt, trade.counterfire
 
     facilities: dict[tuple[str, tuple[PurchaseRow, ...]], list[TilePair]] = {}
     for facility in brief.empty_facilities:
@@ -353,6 +374,16 @@ def compact_turn_brief(brief: TurnBrief, *, state: StateResponse | None = None) 
             else None
         ),
         attack_damage=damage or None,
+        attack_comparisons=tuple(
+            (
+                comparison.target_unit_id,
+                tile_pair(comparison.firing_tile),
+                trade_row(comparison.favored),
+                trade_row(comparison.alternative),
+            )
+            for comparison in brief.attack_comparisons or ()
+        )
+        or None,
         enemy_replies=(
             tuple(
                 (tile_pair(reply.destination), reply.enemy_unit_ids)
@@ -465,11 +496,20 @@ def build_turn_brief(
         for facility in facilities
         for unit in facility.affordable_units
     }
-    captures = None
+    forecast = (
+        CombatForecast(battle)
+        if clear_visibility and observation.game_state.context.rom_profile == AW2_US_REVISION_0
+        else None
+    )
+    captures = comparisons = None
     if unit_id is None and clear_visibility:
         captures = _capture_opportunities(
             battle, ready, enemies, identities, allied_slots, occupied
         )
+        if forecast is not None and len(ready) > 1 and enemies:
+            comparisons = _compare_attacks(
+                battle, ready, enemies, identities, allied_slots, occupied, forecast
+            )
     reachable = attacks = replies = repairs = loads = unloads = unload_threats = None
     if selected is not None and clear_visibility:
         carriers = {
@@ -484,11 +524,6 @@ def build_turn_brief(
         routes = _reachable_tiles(battle, selected, occupied, allied_slots, carriers)
         if routes is not None:
             reachable, loads = routes
-            forecast = (
-                CombatForecast(battle)
-                if observation.game_state.context.rom_profile == AW2_US_REVISION_0
-                else None
-            )
             attacks, replies = _tactics(
                 battle,
                 selected,
@@ -541,6 +576,7 @@ def build_turn_brief(
                 else None
             ),
             "capture_opportunities": captures,
+            "attack_comparisons": comparisons or None,
             "reachable_tiles": reachable,
             "attack_options": attacks,
             "repair_tiles": repairs,
@@ -803,6 +839,64 @@ def _distance(origin: TilePair, target: TilePair) -> int:
     return abs(origin[0] - target[0]) + abs(origin[1] - target[1])
 
 
+def _compare_attacks(
+    battle: BattleState,
+    ready: tuple[UnitState, ...],
+    enemies: tuple[UnitState, ...],
+    identities: dict[int, str],
+    allied_slots: set[int],
+    occupied: dict[TilePair, UnitState],
+    forecast: CombatForecast,
+) -> tuple[AttackComparison, ...]:
+    shared_shots: dict[tuple[str, Coordinate], list[AttackTrade]] = {}
+    for unit in ready:
+        profile = UNIT_PROFILES[unit.unit_type]
+        # Stationary attacks and occupied firing tiles cannot compete for an empty tile.
+        if profile.indirect or not any(
+            profile.available_weapons(enemy.unit_type, unit.ammo) for enemy in enemies
+        ):
+            continue
+        routes = _reachable_tiles(battle, unit, occupied, allied_slots, {})
+        if routes is None:
+            continue
+        reachable, _ = routes
+        destinations = {(move.tile.x, move.tile.y): move.tile for move in reachable if move.path}
+        for attack in (
+            _attack_options(battle, unit, destinations, enemies, identities, forecast) or ()
+        ):
+            damage = attack.damage
+            if damage is not None and damage.counterfire is not None:
+                shared_shots.setdefault((attack.target_unit_id, attack.firing_tile), []).append(
+                    AttackTrade(
+                        unit_id=identities[unit.reference],
+                        dealt=damage.dealt,
+                        counterfire=damage.counterfire,
+                    )
+                )
+
+    comparisons = []
+    for (target, firing_tile), trades in shared_shots.items():
+        best_gap = 0
+        best = None
+        for favored in trades:
+            for alternative in trades:
+                more_damage = favored.dealt[0] - alternative.dealt[0]
+                less_counterfire = alternative.counterfire[1] - favored.counterfire[1]
+                gap = more_damage + less_counterfire
+                if more_damage >= 0 and less_counterfire >= 0 and gap > best_gap:
+                    best_gap = gap
+                    best = AttackComparison(
+                        target_unit_id=target,
+                        firing_tile=firing_tile,
+                        favored=favored,
+                        alternative=alternative,
+                    )
+        if best is not None:
+            comparisons.append((best_gap, best))
+    comparisons.sort(key=lambda entry: entry[0], reverse=True)
+    return tuple(comparison for _, comparison in comparisons[:_ATTACK_COMPARISON_LIMIT])
+
+
 def _tactics(
     battle: BattleState,
     unit: UnitState,
@@ -814,18 +908,41 @@ def _tactics(
     *,
     forecast: CombatForecast | None,
 ) -> tuple[tuple[AttackOption, ...] | None, tuple[EnemyReply, ...] | None]:
+    start = unit.x, unit.y
+    destinations = {start: Coordinate(x=unit.x, y=unit.y)}
+    destinations.update({(move.tile.x, move.tile.y): move.tile for move in reachable})
+    attacks = _attack_options(battle, unit, destinations, enemies, identities, forecast)
+    if attacks is None:
+        return None, None
+    positions = tuple((tile, None) for tile in destinations)
+    threats = _enemy_threats(battle, unit, positions, enemies, identities, allied_slots, occupied)
+    if threats is None:
+        return None, None
+    return attacks, tuple(
+        EnemyReply(destination=coordinate, enemy_unit_ids=tuple(threats[tile, None]))
+        for tile, coordinate in destinations.items()
+        if threats[tile, None]
+    )
+
+
+def _attack_options(
+    battle: BattleState,
+    unit: UnitState,
+    destinations: dict[TilePair, Coordinate],
+    enemies: tuple[UnitState, ...],
+    identities: dict[int, str],
+    forecast: CombatForecast | None,
+) -> tuple[AttackOption, ...] | None:
     profile = UNIT_PROFILES[unit.unit_type]
     context = observed_rule_context(battle, unit.army_slot)
     assert context is not None
     start = unit.x, unit.y
-    destinations = {start: Coordinate(x=unit.x, y=unit.y)}
-    destinations.update({(move.tile.x, move.tile.y): move.tile for move in reachable})
     attacks = []
     maximum = context.unit_limits(unit.unit_type)[1]
     for enemy in enemies:
         enemy_profile = UNIT_PROFILES.get(enemy.unit_type)
         if enemy_profile is None:
-            return None, None
+            return None
         enemy_tile = enemy.x, enemy.y
         enemy_id = identities[enemy.reference]
         if profile.available_weapons(enemy.unit_type, unit.ammo):
@@ -860,15 +977,7 @@ def _tactics(
                         )
                     )
 
-    positions = tuple((tile, None) for tile in destinations)
-    threats = _enemy_threats(battle, unit, positions, enemies, identities, allied_slots, occupied)
-    if threats is None:
-        return None, None
-    return tuple(attacks), tuple(
-        EnemyReply(destination=coordinate, enemy_unit_ids=tuple(threats[tile, None]))
-        for tile, coordinate in destinations.items()
-        if threats[tile, None]
-    )
+    return tuple(attacks)
 
 
 def _enemy_threats(
