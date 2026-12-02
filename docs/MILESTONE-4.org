@@ -1045,6 +1045,32 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     completed turns, rejections and rollbacks alongside the board measures.
     These are proposed comparisons. Alternative outcomes are estimates.
 
+*** TODO Analyze tactical mistakes in the latest aw2-lab play run
+    Identify the reported =aw2-lab play= match and reconstruct the relevant
+    turns from the command journal, model turn logs, and committed checkpoints.
+    Record the day, slot, revision, what the model saw, and the legal choices
+    it had. Check whether each miss came from missing information, an action
+    failure, or the model's decision.
+    - [ ] Prioritize missed captures of enemy properties. Check whether an
+      Infantry or Mech could start or finish a capture and survive the likely
+      reply. Quantify the timing and income swing from gaining the property
+      and denying its income to the opponent.
+    - [ ] Review why a full-HP Mech passed up an attack on a full-HP Tank.
+      Compare the attack with the chosen action using expected damage,
+      counterfire, terrain, and follow-up threats.
+    - [ ] Review the Missiles purchase on a board with no air units. Missiles
+      can only attack air units. Check for a credible upcoming air threat and
+      compare what the same funds could have bought for the current position.
+    - [ ] Review where Tanks advanced ahead of Infantry or other support.
+      Compare the piecemeal advance with staging units for a coordinated push,
+      accounting for enemy counterattacks, capture opportunities, and losses.
+    - [ ] Rank changes that could help less capable models, such as a short
+      end-turn checklist, surfaced capture and attack opportunities, purchase
+      hints tied to enemy unit types, and a simple staging cue for mixed-unit
+      pushes. Propose isolated checkpoint replays with the same model and
+      budget for baseline and candidate. Measure capture progress and income,
+      combat trades after the reply, purchase relevance, and losses on the push.
+
 ** DONE Investigate APC actions failing during human play
    In the latest =aw2-lab play= session, on day 13 the APC could not move and
    wait or move and supply. Determine what caused the issue, fix it, and verify
