@@ -78,6 +78,12 @@ class UnloadOption(ContractModel):
     drop_tiles: tuple[Coordinate, ...]
 
 
+class UnloadThreat(ContractModel):
+    carrier_tile: Coordinate
+    drop_tile: Coordinate
+    enemy_unit_ids: tuple[str, ...]
+
+
 class TurnBrief(ContractModel):
     player_slot: PlayerSlot
     revision: Revision
@@ -96,11 +102,13 @@ class TurnBrief(ContractModel):
     repair_tiles: tuple[Coordinate, ...] | None = None
     load_options: tuple[LoadOption, ...] | None = None
     unload_options: tuple[UnloadOption, ...] | None = None
+    unload_threats: tuple[UnloadThreat, ...] | None = None
     enemy_replies: tuple[EnemyReply, ...] | None = None
 
 
 BriefFormat = Literal["standard", "compact"]
 TilePair = tuple[int, int]
+ReplyPosition = tuple[TilePair, TilePair | None]
 UnitRow = tuple[str, str, TilePair, int]
 PurchaseRow = tuple[str, int]
 MovementRow = tuple[TilePair, tuple[TilePair, ...], bool]
@@ -138,6 +146,7 @@ class CompactTurnBrief(ContractModel):
     repair_tiles: tuple[TilePair, ...] | None = None
     load_options: tuple[tuple[str, tuple[TilePair, ...]], ...] | None = None
     unload_options: tuple[tuple[str, TilePair, tuple[TilePair, ...]], ...] | None = None
+    unload_threats: tuple[tuple[TilePair, TilePair, tuple[str, ...]], ...] | None = None
     attack_options: tuple[tuple[str, TilePair, TilePair, bool], ...] | None = None
     enemy_replies: tuple[tuple[TilePair, tuple[str, ...]], ...] | None = None
 
@@ -245,6 +254,14 @@ def compact_turn_brief(brief: TurnBrief, *, state: StateResponse | None = None) 
                 for option in brief.unload_options
             )
             if brief.unload_options is not None
+            else None
+        ),
+        unload_threats=(
+            tuple(
+                (tile_pair(threat.carrier_tile), tile_pair(threat.drop_tile), threat.enemy_unit_ids)
+                for threat in brief.unload_threats
+            )
+            if brief.unload_threats is not None
             else None
         ),
         attack_options=(
@@ -367,7 +384,7 @@ def build_turn_brief(
         and unit.reference in identities
         and not unit.submerged
     )
-    reachable = attacks = replies = repairs = loads = unloads = None
+    reachable = attacks = replies = repairs = loads = unloads = unload_threats = None
     if selected is not None and clear_visibility:
         carriers = {
             tile: identities[unit.reference]
@@ -382,13 +399,15 @@ def build_turn_brief(
         if routes is not None:
             reachable, loads = routes
             attacks, replies = _tactics(
-                battle, selected, reachable, enemies, identities, allied_slots
+                battle, selected, reachable, enemies, identities, allied_slots, occupied
             )
             destinations = dict.fromkeys(
                 ((selected.x, selected.y), *((move.tile.x, move.tile.y) for move in reachable))
             )
             repairs = _repair_tiles(battle, selected, destinations)
-            unloads = _apc_unload_options(battle, selected, destinations, occupied, identities)
+            unloads, unload_threats = _apc_unload_options(
+                battle, selected, destinations, occupied, identities, enemies, allied_slots
+            )
     return brief.model_copy(
         update={
             "turn_ready": True,
@@ -409,6 +428,7 @@ def build_turn_brief(
             "repair_tiles": repairs,
             "load_options": loads,
             "unload_options": unloads,
+            "unload_threats": unload_threats,
             "enemy_replies": replies,
         }
     )
@@ -487,9 +507,11 @@ def _apc_unload_options(
     destinations: Collection[TilePair],
     occupied: dict[TilePair, UnitState],
     identities: dict[int, str],
-) -> tuple[UnloadOption, ...]:
+    enemies: tuple[UnitState, ...],
+    allied_slots: set[int],
+) -> tuple[tuple[UnloadOption, ...], tuple[UnloadThreat, ...] | None]:
     if carrier.unit_type != 7 or len(carrier.cargo_references) != 1:
-        return ()
+        return (), None
     (reference,) = carrier.cargo_references
     cargo = next((unit for unit in battle.units if unit.reference == reference), None)
     if (
@@ -499,7 +521,7 @@ def _apc_unload_options(
         or not can_carry(carrier.unit_type, cargo.unit_type)
         or reference not in identities
     ):
-        return ()
+        return (), None
     context = observed_rule_context(battle, carrier.army_slot)
     weather = battle.weather.value
     assert context is not None and weather is not None
@@ -522,7 +544,31 @@ def _apc_unload_options(
                     drop_tiles=drops,
                 )
             )
-    return tuple(options)
+    positions = {
+        ((drop.x, drop.y), (option.carrier_tile.x, option.carrier_tile.y)): (
+            option.carrier_tile,
+            drop,
+        )
+        for option in options
+        for drop in option.drop_tiles
+    }
+    threats = _enemy_threats(
+        battle,
+        cargo,
+        positions.keys(),
+        enemies,
+        identities,
+        allied_slots,
+        occupied,
+        blocker=carrier,
+    )
+    if threats is None:
+        return tuple(options), None
+    return tuple(options), tuple(
+        UnloadThreat(carrier_tile=carrier_tile, drop_tile=drop, enemy_unit_ids=tuple(threats[key]))
+        for key, (carrier_tile, drop) in positions.items()
+        if threats[key]
+    )
 
 
 def _movement_costs(
@@ -580,34 +626,19 @@ def _tactics(
     enemies: tuple[UnitState, ...],
     identities: dict[int, str],
     allied_slots: set[int],
+    occupied: dict[TilePair, UnitState],
 ) -> tuple[tuple[AttackOption, ...] | None, tuple[EnemyReply, ...] | None]:
     profile = UNIT_PROFILES[unit.unit_type]
     context = observed_rule_context(battle, unit.army_slot)
-    weather = battle.weather.value
-    assert context is not None and weather is not None
+    assert context is not None
     start = unit.x, unit.y
     destinations = {start: Coordinate(x=unit.x, y=unit.y)}
     destinations.update({(move.tile.x, move.tile.y): move.tile for move in reachable})
-    enemy_teams = {
-        player.slot: {ally.slot for ally in battle.players if ally.team_id == player.team_id}
-        for player in battle.players
-        if player.slot not in allied_slots
-    }
-    # Forecast from visible occupancy and move the selected unit before checking reply routes.
-    occupied = {
-        (other.x, other.y): other
-        for other in battle.units
-        if not other.embarked
-        and (other.army_slot in allied_slots or not other.submerged)
-        and other.reference != unit.reference
-    }
     attacks = []
-    threats: dict[TilePair, list[str]] = {tile: [] for tile in destinations}
     maximum = context.unit_limits(unit.unit_type)[1]
     for enemy in enemies:
         enemy_profile = UNIT_PROFILES.get(enemy.unit_type)
-        enemy_context = observed_rule_context(battle, enemy.army_slot)
-        if enemy_profile is None or enemy_context is None:
+        if enemy_profile is None:
             return None, None
         enemy_tile = enemy.x, enemy.y
         enemy_id = identities[enemy.reference]
@@ -634,35 +665,76 @@ def _tactics(
                         )
                     )
 
-        if not enemy_profile.available_weapons(
-            25 if unit.submerged else unit.unit_type, enemy.ammo
-        ):
+    positions = tuple((tile, None) for tile in destinations)
+    threats = _enemy_threats(battle, unit, positions, enemies, identities, allied_slots, occupied)
+    if threats is None:
+        return None, None
+    return tuple(attacks), tuple(
+        EnemyReply(destination=coordinate, enemy_unit_ids=tuple(threats[tile, None]))
+        for tile, coordinate in destinations.items()
+        if threats[tile, None]
+    )
+
+
+def _enemy_threats(
+    battle: BattleState,
+    unit: UnitState,
+    positions: Collection[ReplyPosition],
+    enemies: tuple[UnitState, ...],
+    identities: dict[int, str],
+    allied_slots: set[int],
+    occupied: dict[TilePair, UnitState],
+    *,
+    blocker: UnitState | None = None,
+) -> dict[ReplyPosition, list[str]] | None:
+    """Forecast attacks on the unit, optionally with a relocated friendly blocker."""
+    threats: dict[ReplyPosition, list[str]] = {position: [] for position in positions}
+    if not threats:
+        return threats
+    weather = battle.weather.value
+    assert weather is not None
+    enemy_teams = {
+        player.slot: {ally.slot for ally in battle.players if ally.team_id == player.team_id}
+        for player in battle.players
+        if player.slot not in allied_slots
+    }
+    occupied = {
+        tile: other
+        for tile, other in occupied.items()
+        if (other.army_slot in allied_slots or not other.submerged)
+        and other.reference != unit.reference
+        and (blocker is None or other.reference != blocker.reference)
+    }
+    for enemy in enemies:
+        profile = UNIT_PROFILES.get(enemy.unit_type)
+        context = observed_rule_context(battle, enemy.army_slot)
+        if profile is None or context is None:
+            return None
+        if not profile.available_weapons(25 if unit.submerged else unit.unit_type, enemy.ammo):
             continue
-        next_context = replace(enemy_context, active_power=0)
-        movement, enemy_range = next_context.unit_limits(enemy.unit_type)
+        enemy_tile = enemy.x, enemy.y
+        enemy_id = identities[enemy.reference]
+        context = replace(context, active_power=0)
+        movement, maximum = context.unit_limits(enemy.unit_type)
         limit = min(movement, enemy.fuel)
         terrain = None
-        for tile in destinations:
+        for position in positions:
+            tile, blocker_tile = position
             distance = _distance(tile, enemy_tile)
-            if enemy_profile.minimum_range <= distance <= enemy_range:
-                threats[tile].append(enemy_id)
+            if profile.minimum_range <= distance <= maximum:
+                threats[position].append(enemy_id)
                 continue
-            if enemy_profile.indirect or distance > limit + enemy_range:
+            if profile.indirect or distance > limit + maximum:
                 continue
             if terrain is None:
-                terrain = _movement_costs(
-                    battle, enemy_profile.movement_type, weather, next_context
-                )
-            paths = _paths(
-                enemy_tile, limit, terrain, {**occupied, tile: unit}, enemy_teams[enemy.army_slot]
-            )
+                terrain = _movement_costs(battle, profile.movement_type, weather, context)
+            projected = {**occupied, tile: unit}
+            if blocker is not None and blocker_tile is not None:
+                projected[blocker_tile] = blocker
+            paths = _paths(enemy_tile, limit, terrain, projected, enemy_teams[enemy.army_slot])
             if any(
-                enemy_profile.minimum_range <= _distance(firing_tile, tile) <= enemy_range
+                profile.minimum_range <= _distance(firing_tile, tile) <= maximum
                 for firing_tile, _ in paths
             ):
-                threats[tile].append(enemy_id)
-    return tuple(attacks), tuple(
-        EnemyReply(destination=coordinate, enemy_unit_ids=tuple(threats[tile]))
-        for tile, coordinate in destinations.items()
-        if threats[tile]
-    )
+                threats[position].append(enemy_id)
+    return threats

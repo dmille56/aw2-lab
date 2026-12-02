@@ -119,6 +119,15 @@ drop tile for `unload`. Refresh the brief after loading so the APC's options
 reflect its cargo and readiness. These planning fields require known movement
 rules and fog disabled.
 
+`unload_threats` lists threatened carrier and drop tile pairs. Compact rows
+are `[carrier_tile, drop_tile, enemy_unit_ids]`. The forecast moves the APC
+to the carrier tile and places the passenger on the drop tile before checking
+which visible enemies can attack the passenger. The APC can block enemy
+movement. `enemy_replies` remains the movement-only forecast for the APC.
+An empty `unload_threats` list means the estimate found no threats to any
+listed drop. The field is omitted when the forecast is unavailable or no
+loaded APC is selected. The same limits as `enemy_replies` apply.
+
 `wait_for_command` defaults to 30 seconds and permits 0 < timeout_seconds <= 60.
 It uses authorized match events, reserving the last 10% of its
 budget for an authorized final status read. Return shape is

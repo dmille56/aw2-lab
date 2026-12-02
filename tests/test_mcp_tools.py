@@ -32,7 +32,14 @@ from aw2_lab.match_contract import (
 )
 from aw2_lab.match_controller import MatchController, MutationOutcome
 from aw2_lab.sdk import AsyncAW2Client, TransportError, WaitTimeout
-from aw2_lab.state_model import ObservedValue, PropertyState, ValueStatus, Weather
+from aw2_lab.state_model import (
+    MapState,
+    ObservedValue,
+    PropertyState,
+    TileState,
+    ValueStatus,
+    Weather,
+)
 from aw2_lab.turn_brief import build_turn_brief, compact_turn_brief
 
 
@@ -284,6 +291,36 @@ async def test_turn_brief_binds_read_only_choices_to_the_authenticated_slot(
             ("1", (0, 0), ((1, 0), (0, 1))),
         )
 
+        artillery = replace(opposing, reference=998, unit_type=10, ammo=9, x=3, y=1)
+        corridor = MapState(
+            width=4,
+            height=2,
+            tiles=tuple(
+                TileState(x, y, 0, 1 if y == 0 else 3, 0) for y in range(2) for x in range(4)
+            ),
+        )
+        drop_battle = replace(
+            loaded_battle,
+            map=corridor,
+            units=(
+                loaded_battle.units[0],
+                replace(opposing, unit_type=5, ammo=9, x=3, y=0),
+                replace(loaded_apc, x=0, y=0, fuel=2),
+                artillery,
+            ),
+        )
+        drop_plan = build_turn_brief(with_battle(drop_battle), PlayerSlot.SLOT_1, unit_id="999")
+        assert drop_plan.unload_threats is not None
+        threats = {
+            ((t.carrier_tile.x, t.carrier_tile.y), (t.drop_tile.x, t.drop_tile.y)): t.enemy_unit_ids
+            for t in drop_plan.unload_threats
+        }
+        assert threats[(0, 0), (1, 0)] == ("2", "998")
+        assert threats[(2, 0), (1, 0)] == ("998",)
+        compact_drop = compact_turn_brief(drop_plan)
+        assert compact_drop.unload_threats is not None
+        assert ((2, 0), (1, 0), ("998",)) in compact_drop.unload_threats
+
         second_facility = facility.model_copy(update={"tile": Coordinate(x=4, y=5)})
         grouped = compact_turn_brief(
             planned.model_copy(update={"empty_facilities": (facility, second_facility)})
@@ -326,7 +363,9 @@ async def test_turn_brief_binds_read_only_choices_to_the_authenticated_slot(
         compact_fog = compact_turn_brief(obscured).model_dump(mode="json", exclude_none=True)
         assert compact_fog["opposing_targets"] == [] and "reachable_tiles" not in compact_fog
         assert "attack_options" not in compact_fog and "enemy_replies" not in compact_fog
-        assert {"repair_tiles", "load_options", "unload_options"}.isdisjoint(compact_fog)
+        assert {"repair_tiles", "load_options", "unload_options", "unload_threats"}.isdisjoint(
+            compact_fog
+        )
         empty_move = compact_turn_brief(
             obscured.model_copy(update={"reachable_tiles": (), "ready_units": ()})
         ).model_dump(mode="json", exclude_none=True)

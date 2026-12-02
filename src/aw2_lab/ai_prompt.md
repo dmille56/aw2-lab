@@ -29,7 +29,10 @@ tempo and occupying a production base. Use `load_options` to move Infantry
 or Mechs faster when an APC can deliver them to a useful tile. After loading,
 request the APC's brief and choose a carrier tile and drop tile from
 `unload_options`. In compact format these rows are `[transport_id, path]`
-and `[cargo_unit_id, carrier_tile, drop_tiles]`. Plan around the passenger
+and `[cargo_unit_id, carrier_tile, drop_tiles]`. Check `unload_threats` before
+dropping cargo. Compact rows are `[carrier_tile, drop_tile, enemy_unit_ids]`.
+Compare threats to the passenger for that specific carrier position, and
+check `enemy_replies` separately for the APC. Plan around the passenger
 acting again on its next turn.
 
 Before ending the turn, consider useful captures, attacks, moves, and
