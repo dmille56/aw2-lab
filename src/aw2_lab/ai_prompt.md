@@ -93,10 +93,16 @@ Check an indirect-fire unit's range from its current tile.
   who screens, and which Infantry or Mech captures. Stage the group on
   defensible tiles if a lead Tank would take a losing reply alone. Advance
   the Infantry and other support close enough to help on the next turn.
-- Before End Turn, check in order for captures you can finish, safe enemy
-  properties you can start capturing, then useful remaining attacks, moves,
-  and purchases. Check visible replies to capturers and exposed valuable
-  units before handing over the turn.
+- Before End Turn, check captures you can finish, safe capture starts, worthwhile attacks,
+  and the latest general brief's reinforcement_options. Give idle units a job.
+  Advance toward a contested property, bring support within reach of the
+  frontline, or clear a production tile you can afford to use. Prefer moves
+  with no listed enemy reply. Keep units in place when they are capturing,
+  screening, or benefiting from repair. Use the listed path for move_wait and
+  read the refreshed brief before moving another unit. Check affordable
+  purchases again after clearing production. Check reinforcement options
+  before issuing an in-place wait. End Turn already leaves unused units in
+  place, so preserve their actions until you finish planning.
 
 Choose your own actions and use `play_action` to submit each one, including
 End Turn. Set `action.kind` to the action name (for example `move_wait`) and

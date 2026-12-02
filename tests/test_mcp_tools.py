@@ -411,6 +411,7 @@ async def test_turn_brief_binds_read_only_choices_to_the_authenticated_slot(
             True,
         )
         assert finish.path == ()
+        assert summary.reinforcement_options is None
         assert (start.owner_slot, start.points_captured, start.finishes_this_turn) == (2, 0, False)
         assert tuple((step.x, step.y) for step in start.path) == ((1, 0),)
         compact_summary = compact_turn_brief(summary)
@@ -430,10 +431,26 @@ async def test_turn_brief_binds_read_only_choices_to_the_authenticated_slot(
         )
         air_brief = build_turn_brief(with_battle(air_threat), PlayerSlot.SLOT_1)
         assert air_brief.enemy_air_units == air_brief.enemy_airports == 1
+        blocked_base = replace(battle, properties=(PropertyState(0, 0, 14, 1),))
+        deployment = build_turn_brief(with_battle(blocked_base), PlayerSlot.SLOT_1)
+        assert deployment.reinforcement_options is not None
+        (option,) = deployment.reinforcement_options
+        assert option.unit_id == "1" and option.reason == "clear_production"
+        assert (option.objective.x, option.objective.y) == (0, 0)
+        destination = (option.destination.x, option.destination.y)
+        assert destination != (0, 0) and option.path[-1] == option.destination
+        assert compact_turn_brief(deployment).reinforcement_options == (
+            ("1", destination, (destination,), "clear_production", (0, 0), ("2",)),
+        )
+        neutral_city = replace(blocked_base, properties=(PropertyState(1, 1, 6, 0),))
+        advance = build_turn_brief(with_battle(neutral_city), PlayerSlot.SLOT_1)
+        assert advance.reinforcement_options is not None
+        assert advance.reinforcement_options[0].reason == "advance_to_property"
         covered = build_turn_brief(
             with_battle(replace(summary_battle, fog_enabled=fog.fog_enabled)), PlayerSlot.SLOT_1
         )
         assert covered.capture_opportunities is None
+        assert covered.reinforcement_options is None
         assert covered.enemy_air_units is covered.enemy_airports is None
         assert covered.purchase_targets == summary.purchase_targets
 

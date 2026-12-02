@@ -54,6 +54,14 @@ or both, with no tradeoff between those two bounds. Compact rows are
 given as `[unit_id, dealt, counterfire]`. Use the unit brief to check the
 path and next-turn threats before committing the tile.
 
+General briefs can show up to four `reinforcement_options` on settled,
+fog-off turns. These moves approach a neutral or enemy property, close
+distance to a friendly unit near the enemy, or vacate an owned production
+tile where a purchase is affordable. Compact rows are
+`[unit_id, destination, path, reason, objective, enemy_unit_ids]`.
+The list favors moves without a visible enemy reply and gives at most one
+option per unit and destination. Reread the brief after each move.
+
 ROM-independent checks use the mounted transport and a controlled executor. They
 compare resource/tool state, read terminal command status, assert screenshots carry
 the same revision/frame as the committed state, check cross-match denial, verify

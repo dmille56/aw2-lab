@@ -32,6 +32,7 @@ from aw2_lab.state_model import BattleState, PropertyState, UnitState, ValueStat
 from aw2_lab.transport_rules import can_carry, free_capacity
 
 TargetClass = Literal["ground", "air", "naval"]
+ReinforcementReason = Literal["advance_to_property", "support_ally", "clear_production"]
 
 
 class BriefUnit(ContractModel):
@@ -65,6 +66,15 @@ class CaptureOpportunity(ContractModel):
     owner_slot: int
     points_captured: int
     finishes_this_turn: bool | None
+    enemy_unit_ids: tuple[str, ...]
+
+
+class ReinforcementOption(ContractModel):
+    unit_id: str
+    destination: Coordinate
+    path: tuple[Coordinate, ...]
+    reason: ReinforcementReason
+    objective: Coordinate
     enemy_unit_ids: tuple[str, ...]
 
 
@@ -132,6 +142,7 @@ class TurnBrief(ContractModel):
     enemy_air_units: int | None = None
     enemy_airports: int | None = None
     capture_opportunities: tuple[CaptureOpportunity, ...] | None = None
+    reinforcement_options: tuple[ReinforcementOption, ...] | None = None
     attack_comparisons: tuple[AttackComparison, ...] | None = None
     movement_unit_id: str | None = None
     reachable_tiles: tuple[ReachableTile, ...] | None = None
@@ -150,11 +161,15 @@ UnitRow = tuple[str, str, TilePair, int]
 PurchaseRow = tuple[str, int]
 MovementRow = tuple[TilePair, tuple[TilePair, ...], bool]
 CaptureRow = tuple[str, TilePair, tuple[TilePair, ...], int, int, bool | None, tuple[str, ...]]
+ReinforcementRow = tuple[
+    str, TilePair, tuple[TilePair, ...], ReinforcementReason, TilePair, tuple[str, ...]
+]
 DamageRow = tuple[str, TilePair, DamageRange, DamageRange | None]
 TradeRow = tuple[str, DamageRange, DamageRange]
 ComparisonRow = tuple[str, TilePair, TradeRow, TradeRow]
 
 _CAPTURE_OPPORTUNITY_LIMIT = 4
+_REINFORCEMENT_LIMIT = 4
 _ATTACK_COMPARISON_LIMIT = 4
 
 _TARGET_CLASSES: dict[MovementType, TargetClass] = {
@@ -210,6 +225,7 @@ class CompactTurnBrief(ContractModel):
     enemy_air_units: int | None = None
     enemy_airports: int | None = None
     capture_opportunities: tuple[CaptureRow, ...] | None = None
+    reinforcement_options: tuple[ReinforcementRow, ...] | None = None
     attack_comparisons: tuple[ComparisonRow, ...] | None = None
     movement_unit_id: str | None = None
     reachable_tiles: tuple[MovementRow, ...] | None = None
@@ -322,6 +338,18 @@ def compact_turn_brief(brief: TurnBrief, *, state: StateResponse | None = None) 
                 capture.enemy_unit_ids,
             )
             for capture in brief.capture_opportunities or ()
+        )
+        or None,
+        reinforcement_options=tuple(
+            (
+                option.unit_id,
+                tile_pair(option.destination),
+                tuple(map(tile_pair, option.path)),
+                option.reason,
+                tile_pair(option.objective),
+                option.enemy_unit_ids,
+            )
+            for option in brief.reinforcement_options or ()
         )
         or None,
         empty_facilities=tuple(
@@ -501,10 +529,13 @@ def build_turn_brief(
         if clear_visibility and observation.game_state.context.rom_profile == AW2_US_REVISION_0
         else None
     )
-    captures = comparisons = None
+    captures = comparisons = reinforcements = None
     if unit_id is None and clear_visibility:
         captures = _capture_opportunities(
             battle, ready, enemies, identities, allied_slots, occupied
+        )
+        reinforcements = _reinforcement_options(
+            battle, ready, enemies, identities, allied_slots, occupied, slot_number, player.funds
         )
         if forecast is not None and len(ready) > 1 and enemies:
             comparisons = _compare_attacks(
@@ -576,6 +607,7 @@ def build_turn_brief(
                 else None
             ),
             "capture_opportunities": captures,
+            "reinforcement_options": reinforcements or None,
             "attack_comparisons": comparisons or None,
             "reachable_tiles": reachable,
             "attack_options": attacks,
@@ -652,6 +684,141 @@ def _capture_opportunities(
         if len(best_by_tile) == _CAPTURE_OPPORTUNITY_LIMIT:
             break
     return tuple(best_by_tile.values())
+
+
+def _reinforcement_options(
+    battle: BattleState,
+    ready: tuple[UnitState, ...],
+    enemies: tuple[UnitState, ...],
+    identities: dict[int, str],
+    allied_slots: set[int],
+    occupied: dict[TilePair, UnitState],
+    slot: int,
+    funds: int,
+) -> tuple[ReinforcementOption, ...]:
+    objectives = {
+        (prop.x, prop.y)
+        for prop in battle.properties
+        if prop.terrain_class in CAPTURABLE_TERRAINS and prop.owner_slot not in allied_slots
+    }
+    production = {
+        (prop.x, prop.y): facility
+        for prop in battle.properties
+        if (facility := PRODUCTION_BY_TERRAIN.get(prop.terrain_class)) is not None
+    }
+    affordable_production = {
+        (prop.x, prop.y)
+        for prop in battle.properties
+        if prop.owner_slot == slot
+        and (facility := production.get((prop.x, prop.y))) is not None
+        and any(UNIT_PROFILES[kind].cost <= funds for kind in facility.unit_types)
+    }
+    enemy_tiles = tuple((enemy.x, enemy.y) for enemy in enemies)
+
+    def distance_to_enemy(tile: TilePair) -> int:
+        return min(
+            (_distance(tile, enemy) for enemy in enemy_tiles),
+            default=battle.map.width + battle.map.height,
+        )
+
+    front = {
+        tile: distance
+        for tile, unit in occupied.items()
+        if unit.army_slot in allied_slots and (distance := distance_to_enemy(tile)) <= 5
+    }
+    candidates = []
+    for unit in ready:
+        start = (unit.x, unit.y)
+        if start in objectives and unit.unit_type in CAPTURE_UNIT_TYPES:
+            continue
+        clears_production = start in affordable_production
+        property_tile = min(
+            objectives, key=lambda tile: (_distance(start, tile), tile), default=None
+        )
+        enemy_distance = distance_to_enemy(start)
+        support_tile = min(
+            (tile for tile, distance in front.items() if distance < enemy_distance),
+            key=lambda tile: (_distance(start, tile), tile),
+            default=None,
+        )
+        if not clears_production and property_tile is None and support_tile is None:
+            continue
+        routes = _reachable_tiles(battle, unit, occupied, allied_slots, {})
+        if routes is None:
+            continue
+        moves, _ = routes
+        useful = []
+        for move in moves:
+            tile = (move.tile.x, move.tile.y)
+            if tile in objectives or tile in production:
+                continue
+            reason: ReinforcementReason
+            if clears_production:
+                reason, objective = "clear_production", start
+            elif (
+                support_tile is not None
+                and (support_distance := _distance(start, support_tile)) > 3
+                and _distance(tile, support_tile) < support_distance
+            ):
+                reason, objective = "support_ally", support_tile
+            elif property_tile is not None and _distance(tile, property_tile) < _distance(
+                start, property_tile
+            ):
+                reason, objective = "advance_to_property", property_tile
+            else:
+                continue
+            useful.append((move, (tile, None), reason, objective))
+        threats = _enemy_threats(
+            battle,
+            unit,
+            [position for _, position, _, _ in useful],
+            enemies,
+            identities,
+            allied_slots,
+            occupied,
+        )
+        if threats is None:
+            continue
+        for move, position, reason, objective in useful:
+            tile, _ = position
+            replies = threats[position]
+            if reason == "clear_production":
+                goal = property_tile if property_tile is not None else support_tile
+            else:
+                goal = objective
+            progress = _distance(start, goal) - _distance(tile, goal) if goal is not None else 0
+            rank = (
+                bool(replies),
+                reason != "clear_production",
+                len(replies),
+                -progress,
+                len(move.path),
+            )
+            candidates.append(
+                (
+                    rank,
+                    ReinforcementOption(
+                        unit_id=identities[unit.reference],
+                        destination=move.tile,
+                        path=move.path,
+                        reason=reason,
+                        objective=Coordinate(x=objective[0], y=objective[1]),
+                        enemy_unit_ids=tuple(replies),
+                    ),
+                )
+            )
+    options = []
+    used_units = set()
+    destinations = set()
+    for _, option in sorted(candidates, key=lambda candidate: candidate[0]):
+        if option.unit_id in used_units or option.destination in destinations:
+            continue
+        options.append(option)
+        used_units.add(option.unit_id)
+        destinations.add(option.destination)
+        if len(options) == _REINFORCEMENT_LIMIT:
+            break
+    return tuple(options)
 
 
 def _reachable_tiles(
