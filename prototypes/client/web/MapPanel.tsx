@@ -27,6 +27,7 @@ import {
 
 export function MapPanel({
   battle,
+  animateBoard,
   onBoardWidthChange,
   turnMode = "snapshot",
   finished = false,
@@ -50,6 +51,7 @@ export function MapPanel({
   dropSelections = {},
 }: {
   battle: BattleState | null;
+  animateBoard?: boolean;
   onBoardWidthChange?: (width: number | null) => void;
   turnMode?: BoardTurnMode;
   finished?: boolean;
@@ -309,6 +311,7 @@ export function MapPanel({
       <div id="map-scroll" ref={scroll}>
         <Board
           battle={battle}
+          animateBoard={animateBoard}
           spritePack={spritePack}
           selected={selected}
           select={select}

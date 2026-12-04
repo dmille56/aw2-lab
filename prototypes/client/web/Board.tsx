@@ -186,6 +186,7 @@ export function Board({
   threatened = new Set<string>(),
   dropTargets = new Set<string>(),
   spritePack = null,
+  animateBoard = true,
   dropSelections = {},
   actingUnitReference = null,
   enemyTargets = new Set<string>(),
@@ -206,6 +207,7 @@ export function Board({
   threatened?: Set<string>;
   dropTargets?: Set<string>;
   spritePack?: SpritePack | null;
+  animateBoard?: boolean;
   dropSelections?: Record<string, string>;
   actingUnitReference?: number | null;
   enemyTargets?: Set<string>;
@@ -264,8 +266,8 @@ export function Board({
   const tabStop = battle?.map.tiles.find(
     (tile) => tile.x === selected?.x && tile.y === selected?.y,
   ) ?? { x: 0, y: 0 };
-  const animation = spritePack?.animation;
-  const factorySmoke = spritePack?.factory_smoke;
+  const animation = animateBoard ? spritePack?.animation : undefined;
+  const factorySmoke = animateBoard ? spritePack?.factory_smoke : undefined;
   const smokingTiles = new Set(
     factorySmoke
       ? battle?.map.tiles

@@ -2211,10 +2211,10 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     - [x] Load and validate the optional animation atlas and its manifest entries.
     - [x] Cycle animated terrain regions in the board while preserving static fallback.
 
-*** TODO Add a client control to enable or disable board animation
-    Let players toggle board animation from within the human client and remember
-    their preference across visits. Apply the setting to animated board artwork,
-    including terrain frames and factory smoke.
+*** DONE Add a client control to enable or disable board animation
+    =Animate board artwork= in the display settings toggles terrain animation
+    and factory smoke immediately and remembers the choice across visits.
+    The system reduced motion preference still suppresses both animations.
 
 *** IN-PROGRESS Animate factory smoke on base tiles in the human client
     Capture the smoke cycle from mGBA and render it over factory (base) tiles

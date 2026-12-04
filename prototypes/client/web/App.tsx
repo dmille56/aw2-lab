@@ -61,6 +61,8 @@ import {
   type Position,
 } from "./Board";
 
+const BOARD_ANIMATION_KEY = "aw2-client-board-animation";
+
 export function App() {
   const [session] = useState(() => new MatchSession());
   const view = useSyncExternalStore(session.subscribe, session.getSnapshot);
@@ -100,6 +102,13 @@ export function App() {
   const [boardWidth, setBoardWidth] = useState<number | null>(null);
   const [themePreference, setThemePreference] = useState(readThemePreference);
   const [uiScale, setUiScale] = useState(readUiScale);
+  const [animateBoard, setAnimateBoard] = useState(() => {
+    try {
+      return window.localStorage.getItem(BOARD_ANIMATION_KEY) !== "off";
+    } catch {
+      return true;
+    }
+  });
   const tokenInput = useRef<HTMLInputElement>(null);
   const clearToken = () => {
     if (tokenInput.current) tokenInput.current.value = "";
@@ -334,6 +343,25 @@ export function App() {
                   <option value="dark">Dark</option>
                 </select>
               </label>
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={animateBoard}
+                  onChange={(event) => {
+                    const enabled = event.currentTarget.checked;
+                    setAnimateBoard(enabled);
+                    try {
+                      window.localStorage.setItem(
+                        BOARD_ANIMATION_KEY,
+                        enabled ? "on" : "off",
+                      );
+                    } catch {
+                      // Keep the setting for this visit if storage is unavailable.
+                    }
+                  }}
+                />
+                Animate board artwork
+              </label>
               <fieldset className="ui-scale-setting">
                 <legend>Interface scale (50–200%)</legend>
                 <div>
@@ -420,6 +448,7 @@ export function App() {
         >
           <div className="board-column">
             <MapPanel
+              animateBoard={animateBoard}
               onBoardWidthChange={setBoardWidth}
               turnMode={
                 view.connected ? "live" : snapshot ? "snapshot" : "unavailable"

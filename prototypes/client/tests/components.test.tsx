@@ -260,11 +260,15 @@ describe("React viewer", () => {
       tile.terrain_class = 7;
       tile.graphical_tile_id = index < 2 ? 42 : 43;
     });
+    const factory = observed.map.tiles.find(({ x, y }) => x === 1 && y === 1)!;
+    factory.terrain_class = 14;
+    factory.owner_slot = 1;
     const motion = Object.assign(new EventTarget(), { matches: false });
     vi.stubGlobal("matchMedia", () => motion);
-    const { container } = render(
+    const board = (animateBoard: boolean) => (
       <Board
         battle={observed}
+        animateBoard={animateBoard}
         selected={{ x: 0, y: 0 }}
         select={vi.fn()}
         spritePack={{
@@ -274,6 +278,7 @@ describe("React viewer", () => {
           units: {},
           terrain: {},
           terrain_variants: { "7:42": region, "7:43": region },
+          factory_smoke: { frames_per_phase: 20, frames: [region, region] },
           animation: {
             atlas: "animation.png",
             image: "blob:animation",
@@ -283,8 +288,13 @@ describe("React viewer", () => {
             frames: { terrain_variants: { "7:42": frames } },
           },
         }}
-      />,
+      />
     );
+    const { container, rerender } = render(board(true));
+    const smoke = () => container.querySelector(".sprite-factory-smoke");
+    const firstTerrain = () =>
+      container.querySelector<HTMLElement>(".sprite-terrain");
+    expect(smoke()).toBeInTheDocument();
     const sprites = Array.from(
       container.querySelectorAll<HTMLElement>(".sprite-terrain"),
     );
@@ -313,12 +323,20 @@ describe("React viewer", () => {
       vi.advanceTimersByTime(400);
     });
     expect(positions()).toEqual(initial);
+    rerender(board(false));
+    expect(firstTerrain()?.style.backgroundImage).toBe('url("blob:static")');
+    expect(smoke()).not.toBeInTheDocument();
+    expect(vi.getTimerCount()).toBe(0);
+    rerender(board(true));
+    expect(firstTerrain()?.style.backgroundImage).toBe('url("blob:animation")');
+    expect(smoke()).toBeInTheDocument();
     expect(firstTile).toHaveFocus();
     act(() => {
       motion.matches = true;
       motion.dispatchEvent(new Event("change"));
     });
-    expect(sprites[0].style.backgroundImage).toBe('url("blob:static")');
+    expect(firstTerrain()?.style.backgroundImage).toBe('url("blob:static")');
+    expect(smoke()).not.toBeInTheDocument();
   });
   it("renders accessible movement, attack, and enemy threat overlays", async () => {
     const view = render(
@@ -427,6 +445,28 @@ describe("React viewer", () => {
     );
     await screen.findByText(/Connected/);
     expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+  it("remembers the board animation preference when the client reopens", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+    const toggle = () =>
+      screen.getByRole("checkbox", { name: "Animate board artwork" });
+    const key = "aw2-client-board-animation";
+    window.localStorage.removeItem(key);
+    try {
+      const first = render(<App />);
+      expect(toggle()).toBeChecked();
+      await userEvent.click(toggle());
+      expect(toggle()).not.toBeChecked();
+      first.unmount();
+      const second = render(<App />);
+      expect(toggle()).not.toBeChecked();
+      await userEvent.click(toggle());
+      second.unmount();
+      render(<App />);
+      expect(toggle()).toBeChecked();
+    } finally {
+      window.localStorage.removeItem(key);
+    }
   });
   it("opens a snapshot and filters the rendered roster", async () => {
     vi.stubGlobal(

@@ -184,6 +184,10 @@ Interface scale is adjustable from 50% to 200% in 10% steps, with a reset to
 100%. It scales the full shared UI and persists separately from map tile size
 and theme preferences.
 
+Use **Animate board artwork** in **Connection, display, and snapshots** to
+toggle terrain animation and factory smoke. The choice persists across visits.
+The system reduced motion preference still suppresses these animations.
+
 Live connections read the authenticated `/v1/matches/{match}/identity` endpoint.
 Your player panel and unit labels are marked independently of the active player.
 Operators have no player slot; imported snapshots carry no authenticated perspective.
