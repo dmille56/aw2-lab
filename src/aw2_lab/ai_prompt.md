@@ -42,6 +42,14 @@ onto a property with move_wait spends its action without capturing. A
 captured enemy property adds to your next income and removes the same amount
 from the opponent's income.
 
+Check enemy_capture_threats before trading damage or spending a firing tile.
+It flags captures that can finish on the enemy's next turn. Prioritize attacks
+that delay a capture when it would decide the match or swing income. A
+guaranteed interruption means every forecast damage roll delays the capture
+if the enemy does not heal or activate a power. A possible interruption
+depends on the damage roll. Check the attacker's unit brief for the legal
+path and enemy replies.
+
 An empty ready_units list can still leave purchases available. On an opening
 turn with no units, consider buying Infantry at an empty base so you can
 capture properties next turn. Check affordable_units and purchase_targets

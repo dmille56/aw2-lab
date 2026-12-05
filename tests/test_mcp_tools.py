@@ -473,6 +473,70 @@ async def test_turn_brief_binds_read_only_choices_to_the_authenticated_slot(
         assert ("2", (1, 0), (55, 64), (21, 31)) in (
             compact_turn_brief(forecast).attack_damage or ()
         )
+
+        city = PropertyState(1, 1, 6, 1)
+        tank = replace(combat_battle.units[0], unit_type=5, ammo=9)
+        capturer = replace(
+            combat_battle.units[1],
+            unit_type=1,
+            capture_points=10,
+            internal_health=100,
+            used_this_turn=True,
+        )
+        threatened = replace(
+            combat_battle,
+            properties=(city,),
+            map=replace(
+                combat_battle.map,
+                tiles=tuple(
+                    replace(tile, terrain_class=6) if (tile.x, tile.y) == (1, 1) else tile
+                    for tile in combat_battle.map.tiles
+                ),
+            ),
+            units=(tank, capturer),
+        )
+
+        def capture_threats(current, *, unit_id=None):
+            return build_turn_brief(
+                with_battle(current), PlayerSlot.SLOT_1, unit_id=unit_id
+            ).enemy_capture_threats
+
+        threat_brief = build_turn_brief(with_battle(threatened), PlayerSlot.SLOT_1)
+        assert threat_brief.enemy_capture_threats is not None
+        (threat,) = threat_brief.enemy_capture_threats
+        assert threat.unit_id == "2" and threat.points_captured == 10
+        assert threat.tile == Coordinate(x=1, y=1) and threat.owner_slot == 1
+        assert compact_turn_brief(threat_brief).enemy_capture_threats == (
+            (
+                "2",
+                (1, 1),
+                1,
+                10,
+                (
+                    ("1", (0, 1), (52, 58), "guaranteed"),
+                    ("1", (1, 0), (52, 58), "guaranteed"),
+                ),
+            ),
+        )
+        assert capture_threats(threatened, unit_id="1") == (threat,)
+        stationary = replace(threatened, units=(replace(tank, x=1, y=0, fuel=0), capturer))
+        assert [
+            a.firing_tile for t in capture_threats(stationary) for a in t.interrupting_attacks
+        ] == [Coordinate(x=1, y=0)]
+        possible = replace(capturer, internal_health=95, capture_points=15)
+        assert {
+            attack.outcome
+            for t in capture_threats(replace(threatened, units=(tank, possible)))
+            for attack in t.interrupting_attacks
+        } == {"possible"}
+        spent_tank = replace(threatened, units=(replace(tank, used_this_turn=True), capturer))
+        assert capture_threats(spent_tank) == (
+            threat.model_copy(update={"interrupting_attacks": ()}),
+        )
+        assert capture_threats(replace(threatened, fog_enabled=fog.fog_enabled)) is None
+        delayed = replace(capturer, internal_health=90)
+        assert capture_threats(replace(threatened, units=(tank, delayed))) is None
+
         infantry = replace(combat_battle.units[0], reference=999, unit_type=1, x=0, y=1, fuel=3)
         shared_shot = replace(combat_battle, units=(*combat_battle.units, infantry))
         general = build_turn_brief(with_battle(shared_shot), PlayerSlot.SLOT_1)

@@ -32,6 +32,17 @@ the capturer after the move. The list shows one candidate per tile. It
 can show multiple alternatives for the same unit. Reread the brief after
 acting because movement, occupancy, and threats can change.
 
+`enemy_capture_threats` flags visible ongoing enemy captures that can finish
+on that army's next turn at its current displayed HP with powers inactive.
+Each threat includes up to four legal attacks whose forecast damage can prevent
+completion. The compact rows are `[enemy_unit_id, tile, owner_slot,
+points_captured, interrupting_attacks]`, with attacks given as
+`[unit_id, firing_tile, dealt, outcome]`. A unit brief lists only that unit's
+interrupting attacks. `guaranteed` applies to every forecast damage roll;
+`possible` requires a favorable roll. The estimate uses one attack at a time
+and assumes no enemy healing or newly activated powers. An empty attack list
+means no interruption was identified with the available forecasts.
+
 `purchase_targets` maps affordable unit names to potential target classes
 (`air`, `ground`, and `naval`). An empty array indicates an unarmed unit.
 With fog off, `enemy_air_units` and `enemy_airports` count opposing aircraft

@@ -36,6 +36,9 @@ forfeits points_captured.
 capture_opportunities rows are [unit_id, tile, path, owner_slot,
 points_captured, finishes_this_turn, enemy_unit_ids]. Owner 0 is neutral.
 An empty enemy_unit_ids list means no reply was found on the current board.
+enemy_capture_threats rows are [enemy_unit_id, tile, owner_slot,
+points_captured, interrupting_attacks]. Attack rows are [unit_id, firing_tile,
+dealt, outcome]. An empty attack list means no interruption was identified.
 reinforcement_options rows are [unit_id, destination, path, reason, objective,
 enemy_unit_ids]. The objective is a property to approach, a friendly unit's
 tile to support, or the production tile the move clears.

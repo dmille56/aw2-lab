@@ -91,6 +91,21 @@ class AttackOption(ContractModel):
     damage: DamageForecast | None = None
 
 
+class CaptureInterruption(ContractModel):
+    unit_id: str
+    firing_tile: Coordinate
+    dealt: DamageRange
+    outcome: Literal["guaranteed", "possible"]
+
+
+class EnemyCaptureThreat(ContractModel):
+    unit_id: str
+    tile: Coordinate
+    owner_slot: int
+    points_captured: int
+    interrupting_attacks: tuple[CaptureInterruption, ...]
+
+
 class AttackTrade(ContractModel):
     unit_id: str
     dealt: DamageRange
@@ -142,6 +157,7 @@ class TurnBrief(ContractModel):
     enemy_air_units: int | None = None
     enemy_airports: int | None = None
     capture_opportunities: tuple[CaptureOpportunity, ...] | None = None
+    enemy_capture_threats: tuple[EnemyCaptureThreat, ...] | None = None
     reinforcement_options: tuple[ReinforcementOption, ...] | None = None
     attack_comparisons: tuple[AttackComparison, ...] | None = None
     movement_unit_id: str | None = None
@@ -161,6 +177,8 @@ UnitRow = tuple[str, str, TilePair, int]
 PurchaseRow = tuple[str, int]
 MovementRow = tuple[TilePair, tuple[TilePair, ...], bool]
 CaptureRow = tuple[str, TilePair, tuple[TilePair, ...], int, int, bool | None, tuple[str, ...]]
+InterruptionRow = tuple[str, TilePair, DamageRange, Literal["guaranteed", "possible"]]
+EnemyCaptureRow = tuple[str, TilePair, int, int, tuple[InterruptionRow, ...]]
 ReinforcementRow = tuple[
     str, TilePair, tuple[TilePair, ...], ReinforcementReason, TilePair, tuple[str, ...]
 ]
@@ -169,6 +187,7 @@ TradeRow = tuple[str, DamageRange, DamageRange]
 ComparisonRow = tuple[str, TilePair, TradeRow, TradeRow]
 
 _CAPTURE_OPPORTUNITY_LIMIT = 4
+_CAPTURE_INTERRUPTION_LIMIT = 4
 _REINFORCEMENT_LIMIT = 4
 _ATTACK_COMPARISON_LIMIT = 4
 
@@ -225,6 +244,7 @@ class CompactTurnBrief(ContractModel):
     enemy_air_units: int | None = None
     enemy_airports: int | None = None
     capture_opportunities: tuple[CaptureRow, ...] | None = None
+    enemy_capture_threats: tuple[EnemyCaptureRow, ...] | None = None
     reinforcement_options: tuple[ReinforcementRow, ...] | None = None
     attack_comparisons: tuple[ComparisonRow, ...] | None = None
     movement_unit_id: str | None = None
@@ -338,6 +358,20 @@ def compact_turn_brief(brief: TurnBrief, *, state: StateResponse | None = None) 
                 capture.enemy_unit_ids,
             )
             for capture in brief.capture_opportunities or ()
+        )
+        or None,
+        enemy_capture_threats=tuple(
+            (
+                threat.unit_id,
+                tile_pair(threat.tile),
+                threat.owner_slot,
+                threat.points_captured,
+                tuple(
+                    (attack.unit_id, tile_pair(attack.firing_tile), attack.dealt, attack.outcome)
+                    for attack in threat.interrupting_attacks
+                ),
+            )
+            for threat in brief.enemy_capture_threats or ()
         )
         or None,
         reinforcement_options=tuple(
@@ -530,6 +564,19 @@ def build_turn_brief(
         else None
     )
     captures = comparisons = reinforcements = None
+    capture_threats = (
+        _enemy_capture_threats(
+            battle,
+            ready if unit_id is None else (selected,) if selected is not None else (),
+            enemies,
+            identities,
+            allied_slots,
+            occupied,
+            forecast,
+        )
+        if enemies
+        else ()
+    )
     if unit_id is None and clear_visibility:
         captures = _capture_opportunities(
             battle, ready, enemies, identities, allied_slots, occupied
@@ -607,6 +654,7 @@ def build_turn_brief(
                 else None
             ),
             "capture_opportunities": captures,
+            "enemy_capture_threats": capture_threats or None,
             "reinforcement_options": reinforcements or None,
             "attack_comparisons": comparisons or None,
             "reachable_tiles": reachable,
@@ -617,6 +665,101 @@ def build_turn_brief(
             "unload_threats": unload_threats,
             "enemy_replies": replies,
         }
+    )
+
+
+def _enemy_capture_threats(
+    battle: BattleState,
+    ready: tuple[UnitState, ...],
+    enemies: tuple[UnitState, ...],
+    identities: dict[int, str],
+    allied_slots: set[int],
+    occupied: dict[TilePair, UnitState],
+    forecast: CombatForecast | None,
+) -> tuple[EnemyCaptureThreat, ...]:
+    properties = {(prop.x, prop.y): prop for prop in battle.properties}
+    teams = {player.slot: player.team_id for player in battle.players}
+    # For each threat, find the smallest hit that leaves too little displayed HP to finish.
+    threats: dict[str, tuple[UnitState, PropertyState, int]] = {}
+    for enemy in enemies:
+        prop = properties.get((enemy.x, enemy.y))
+        context = observed_rule_context(battle, enemy.army_slot)
+        if (
+            enemy.unit_type not in CAPTURE_UNIT_TYPES
+            or not 0 < enemy.capture_points < CAPTURE_POINTS_REQUIRED
+            or prop is None
+            or prop.terrain_class not in CAPTURABLE_TERRAINS
+            or teams.get(prop.owner_slot) == teams.get(enemy.army_slot)
+            or context is None
+        ):
+            continue
+        context = replace(context, active_power=0)
+        hp = displayed_hp(enemy.internal_health)
+        if (
+            capture_finishes(
+                points=enemy.capture_points,
+                hp=hp,
+                terrain_class=prop.terrain_class,
+                context=context,
+            )
+            is not True
+        ):
+            continue
+        for remaining_hp in range(hp - 1, -1, -1):
+            if (
+                capture_finishes(
+                    points=enemy.capture_points,
+                    hp=remaining_hp,
+                    terrain_class=prop.terrain_class,
+                    context=context,
+                )
+                is False
+            ):
+                minimum_damage = enemy.internal_health - 10 * remaining_hp
+                threats[identities[enemy.reference]] = (enemy, prop, minimum_damage)
+                break
+
+    interruptions: dict[str, list[CaptureInterruption]] = {target: [] for target in threats}
+    if threats and forecast is not None:
+        capturers = tuple(enemy for enemy, _, _ in threats.values())
+        for unit in ready:
+            routes = _reachable_tiles(battle, unit, occupied, allied_slots, {})
+            if routes is None:
+                continue
+            reachable, _ = routes
+            destinations = {(unit.x, unit.y): Coordinate(x=unit.x, y=unit.y)}
+            destinations.update({(move.tile.x, move.tile.y): move.tile for move in reachable})
+            for attack in (
+                _attack_options(battle, unit, destinations, capturers, identities, forecast) or ()
+            ):
+                minimum_damage = threats[attack.target_unit_id][2]
+                damage = attack.damage
+                if damage is not None and damage.dealt[1] >= minimum_damage:
+                    interruptions[attack.target_unit_id].append(
+                        CaptureInterruption(
+                            unit_id=identities[unit.reference],
+                            firing_tile=attack.firing_tile,
+                            dealt=damage.dealt,
+                            outcome="guaranteed"
+                            if damage.dealt[0] >= minimum_damage
+                            else "possible",
+                        )
+                    )
+
+    return tuple(
+        EnemyCaptureThreat(
+            unit_id=target,
+            tile=Coordinate(x=enemy.x, y=enemy.y),
+            owner_slot=prop.owner_slot,
+            points_captured=enemy.capture_points,
+            interrupting_attacks=tuple(
+                sorted(
+                    interruptions[target],
+                    key=lambda option: (option.outcome != "guaranteed", -option.dealt[0]),
+                )[:_CAPTURE_INTERRUPTION_LIMIT]
+            ),
+        )
+        for target, (enemy, prop, _) in threats.items()
     )
 
 
