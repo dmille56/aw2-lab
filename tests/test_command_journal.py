@@ -118,10 +118,10 @@ async def test_failed_acceptance_write_never_executes_and_stops_new_acceptance(
 async def test_journal_io_errors_do_not_echo_private_paths(tmp_path, monkeypatch):
     journal = JsonlCommandJournal(tmp_path / "commands.jsonl")
 
-    def fail():
+    def fail(*, repair_tail):
         raise OSError(errno.EACCES, "secret credential and /private/server/path")
 
-    monkeypatch.setattr(journal, "_read_sync", fail)
+    monkeypatch.setattr(journal, "_read_records", fail)
     with pytest.raises(CommandJournalError) as caught:
         await journal.read_entries()
     assert caught.value.body.code is ErrorCode.STORAGE_UNAVAILABLE

@@ -1,0 +1,50 @@
+"""Loopback-only browser delivery for a single saved match."""
+
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
+from pathlib import Path
+from secrets import compare_digest
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Response
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from aw2_lab.api.client_web import configure_client
+from aw2_lab.api_contract import StateResponse
+from aw2_lab.checkpoint import CheckpointError
+from aw2_lab.replay import ReplayTimeline, SavedReplay
+
+
+def create_replay_app(
+    replay: SavedReplay,
+    token: str,
+    *,
+    assets: Path,
+    sprite_pack: Path | None = None,
+    lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None = None,
+) -> FastAPI:
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
+
+    def authorize(
+        response: Response, authorization: Annotated[str | None, Header()] = None
+    ) -> None:
+        if not compare_digest((authorization or "").encode(), f"Bearer {token}".encode()):
+            raise HTTPException(status_code=401, detail="Use the private link from aw2-lab replay.")
+        response.headers["Cache-Control"] = "no-store"
+
+    @app.get("/replay/timeline", dependencies=[Depends(authorize)])
+    def timeline() -> ReplayTimeline:
+        return replay.timeline
+
+    @app.get("/replay/positions/{revision}", dependencies=[Depends(authorize)])
+    def position(revision: int) -> StateResponse:
+        if revision not in replay.checkpoints:
+            raise HTTPException(status_code=404, detail="That board revision was not recorded.")
+        try:
+            return replay.state(revision)
+        except (CheckpointError, ValueError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+
+    configure_client(app, assets=assets, sprite_pack=sprite_pack)
+    return app

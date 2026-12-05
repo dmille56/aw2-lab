@@ -58,14 +58,17 @@ class ClientLaunchMetadata(HTMLParser):
     """The selected browser build must understand the helper's launch handoff."""
 
     version: str | None = None
+    replay_version: str | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = dict(attrs)
         if tag == "meta" and values.get("name") == "aw2-local-launch":
             self.version = values.get("content")
+        if tag == "meta" and values.get("name") == "aw2-replay":
+            self.replay_version = values.get("content")
 
 
-def validate_client_assets(directory: Path) -> None:
+def validate_client_assets(directory: Path, *, replay: bool = False) -> None:
     index = directory.expanduser() / "index.html"
     rebuild = "nix build .#client-web --out-link prototypes/client/dist"
     if not index.is_file():
@@ -77,9 +80,11 @@ def validate_client_assets(directory: Path) -> None:
         metadata.feed(index.read_text())
     except OSError, UnicodeError:
         raise PlayError(f"Cannot read client build; rebuild with `{rebuild}`") from None
-    if metadata.version != "1":
+    version = metadata.replay_version if replay else metadata.version
+    if version != "1":
+        feature = "saved-match replay" if replay else "automatic match connection"
         raise PlayError(
-            "Client build is out of date or incompatible with automatic match connection. "
+            f"Client build is out of date or incompatible with {feature}. "
             f"Run `{rebuild}`, use a fresh nix shell, or select a current --client-dist."
         )
 

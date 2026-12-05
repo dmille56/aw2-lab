@@ -94,6 +94,26 @@ Redirected output is always plain.
 Both modes keep the full private `slot_N/turn-N.jsonl` log in the run directory
 for later inspection.
 
+## Review a saved match
+
+With `AW2_ROM_PATH` configured, open the private run directory printed by
+`aw2-lab play` or a game attempt directory from a tournament:
+
+```sh
+aw2-lab replay /path/to/run
+```
+
+The browser opens the board viewer with a read-only timeline. Choose a day and
+player in the turn picker, then select an action from that turn. Use Left and
+Right to step by action, or hold Shift to step by turn. The Rejections menu jumps
+to a rejected command and shows its reason and targeted board when saved.
+
+Replay reads the saved journal and checkpoints and uses the ROM's lookup
+tables to decode each selected position. It runs without mGBA or Pi and leaves
+the saved run untouched. Use `--no-browser` to print the private link or
+`--client-dist` to select a current browser build. Press Ctrl-C to close the
+viewer.
+
 ## Run an AI model tournament
 
 Create a TOML file with the exact number of distinct Pi `provider/model` IDs

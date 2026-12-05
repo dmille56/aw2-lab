@@ -98,14 +98,21 @@ class JsonlCommandJournal:
                 raise CommandJournalError(_storage_error("append journal", error)) from error
 
     async def read_entries(self) -> JournalReadResult:
-        """Read valid entries and report/recover an incomplete final JSONL record."""
+        """Read valid entries and recover an incomplete final JSONL record."""
         async with self._lock:
-            try:
-                return await asyncio.to_thread(self._read_sync)
-            except CommandJournalError:
-                raise
-            except OSError as error:
-                raise CommandJournalError(_storage_error("read journal", error)) from error
+            return await asyncio.to_thread(self._read_sync)
+
+    def inspect_entries(self) -> JournalReadResult:
+        """Read journal history without modifying an incomplete tail."""
+        return self._read_sync(repair_tail=False)
+
+    def _read_sync(self, *, repair_tail: bool = True) -> JournalReadResult:
+        try:
+            return self._read_records(repair_tail=repair_tail)
+        except CommandJournalError:
+            raise
+        except OSError as error:
+            raise CommandJournalError(_storage_error("read journal", error)) from error
 
     def _append_sync(self, line: bytes) -> None:
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -121,7 +128,7 @@ class JsonlCommandJournal:
         finally:
             os.close(descriptor)
 
-    def _read_sync(self) -> JournalReadResult:
+    def _read_records(self, *, repair_tail: bool) -> JournalReadResult:
         try:
             data = self.path.read_bytes()
         except FileNotFoundError:
@@ -132,19 +139,24 @@ class JsonlCommandJournal:
             last_newline = data.rfind(b"\n")
             valid_end = last_newline + 1
             truncated_bytes = len(data) - valid_end
-            try:
-                with self.path.open("r+b") as journal_file:
-                    journal_file.truncate(valid_end)
-                    journal_file.flush()
-                    os.fsync(journal_file.fileno())
-            except OSError as error:
-                raise CommandJournalError(
-                    _storage_error("repair truncated journal tail", error)
-                ) from error
+            if repair_tail:
+                try:
+                    with self.path.open("r+b") as journal_file:
+                        journal_file.truncate(valid_end)
+                        journal_file.flush()
+                        os.fsync(journal_file.fileno())
+                except OSError as error:
+                    raise CommandJournalError(
+                        _storage_error("repair truncated journal tail", error)
+                    ) from error
             diagnostics = (
                 ErrorBody(
                     code=ErrorCode.JOURNAL_CORRUPT,
-                    message="An incomplete trailing journal record was removed",
+                    message=(
+                        "An incomplete trailing journal record was removed"
+                        if repair_tail
+                        else "An incomplete trailing journal record was ignored"
+                    ),
                     retryable=False,
                     details={
                         "truncated_bytes": truncated_bytes,

@@ -39,6 +39,11 @@ def main() -> None:
 
         tournament_main(sys.argv[2:])
         return
+    if sys.argv[1:2] == ["replay"]:
+        from aw2_lab.replay import main as replay_main
+
+        replay_main(sys.argv[2:])
+        return
     if sys.argv[1:2] == ["sprite-audit"]:
         from aw2_lab.sprite_audit import main as sprite_audit_main
 
@@ -60,6 +65,7 @@ def main() -> None:
         prog="aw2-lab",
         epilog=(
             "Start a match: aw2-lab play --help. AI tournaments: aw2-lab tournament --help. "
+            "Review a saved match: aw2-lab replay --help. "
             "Compare rendered ground with the sprite pack: "
             "aw2-lab sprite-audit --help. Research tools: aw2-lab dump-memory --help; "
             "aw2-lab diff-memory --help; aw2-lab watch-memory --help; "

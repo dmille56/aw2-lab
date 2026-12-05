@@ -629,8 +629,7 @@ export class MatchSession {
         });
     }
   };
-  exportSnapshot = () => {
-    const snapshot = this.state.snapshot;
+  exportSnapshot = (snapshot = this.state.snapshot) => {
     if (!snapshot) return;
     const output = {
       contract_version: snapshot.contract_version,

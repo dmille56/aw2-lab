@@ -7,6 +7,7 @@ import {
   type CSSProperties,
 } from "react";
 import { claimLocalLaunch } from "./launch_handoff";
+import { ReplayControls, useReplay } from "./ReplayControls";
 import { TerrainDefense } from "./TerrainDefense";
 import { MapPanel } from "./MapPanel";
 import { PostMatchSummary } from "./PostMatchSummary";
@@ -65,10 +66,28 @@ const BOARD_ANIMATION_KEY = "aw2-client-board-animation";
 
 export function App() {
   const [session] = useState(() => new MatchSession());
-  const view = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const sessionView = useSyncExternalStore(
+    session.subscribe,
+    session.getSnapshot,
+  );
+  const [replayToken] = useState(() =>
+    new URLSearchParams(window.location.hash.slice(1)).get("replay"),
+  );
+  const replay = useReplay(replayToken);
+  const view = replay
+    ? {
+        ...sessionView,
+        snapshot: replay.snapshot,
+        error: replay.error,
+        status: replay.loading
+          ? "Opening saved position…"
+          : "Saved match · read only",
+      }
+    : sessionView;
   const [launchError, setLaunchError] = useState("");
   const launch = useRef<ReturnType<typeof claimLocalLaunch> | null>(null);
   useEffect(() => {
+    if (replayToken !== null) return;
     let active = true;
     const claim = () => {
       if (new URLSearchParams(window.location.hash.slice(1)).has("launch"))
@@ -95,7 +114,7 @@ export function App() {
       active = false;
       window.removeEventListener("hashchange", claim);
     };
-  }, [session]);
+  }, [session, replayToken]);
   const [selected, setSelected] = useState<Position | null>(null);
   const [cargo, setCargo] = useState<number | null>(null);
   const [filter, setFilter] = useState("");
@@ -192,7 +211,11 @@ export function App() {
         restoreBoardFocus(gameplay.draft.origin);
       };
   const empty = !snapshot
-    ? "Connect or open an exported StateResponse JSON file to see the board."
+    ? replay
+      ? replay.loading
+        ? "Loading saved position…"
+        : "No saved board for this step."
+      : "Connect or open an exported StateResponse JSON file to see the board."
     : finished
       ? "The match has ended. The battle board is no longer available; see the result and match summary below."
       : obs
@@ -200,8 +223,16 @@ export function App() {
         : "No committed observation available.";
   return (
     <>
-      <a className="skip-link" href="#draft-heading">
-        Skip to gameplay actions
+      <a
+        className="skip-link"
+        href={replay ? "#replay-heading" : "#draft-heading"}
+        onClick={(event) => {
+          if (!replay) return;
+          event.preventDefault();
+          document.getElementById("replay-heading")?.focus();
+        }}
+      >
+        {replay ? "Skip to match timeline" : "Skip to gameplay actions"}
       </a>
       <GameNotifications view={view} onRefresh={session.refreshCurrent} />
       <header>
@@ -217,12 +248,13 @@ export function App() {
             <button
               type="button"
               id="export"
-              disabled={!snapshot}
-              onClick={session.exportSnapshot}
+              disabled={!snapshot || replay?.loading}
+              onClick={() => session.exportSnapshot(snapshot)}
             >
               Export snapshot
             </button>
             <button
+              hidden={!!replay}
               type="button"
               id="refresh"
               disabled={!view.ready}
@@ -240,6 +272,7 @@ export function App() {
               </button>
             )}
             <button
+              hidden={!!replay}
               type="button"
               id="disconnect"
               disabled={!view.connected}
@@ -253,13 +286,20 @@ export function App() {
           </div>
         </div>
       </header>
-      <main>
-        <details className="card client-settings" open={!snapshot}>
-          <summary>Connection, display, and snapshots</summary>
+      <main className={replay ? "replay-workspace" : undefined}>
+        {replay && <ReplayControls replay={replay} />}
+        <details className="card client-settings" open={!snapshot && !replay}>
+          <summary>
+            {replay ? "Display settings" : "Connection, display, and snapshots"}
+          </summary>
           <section className="setup" aria-label="Open match">
-            <details className="connection-settings" open={!view.connected}>
+            <details
+              hidden={!!replay}
+              className="connection-settings"
+              open={!view.connected}
+            >
               <summary>Connect to a match</summary>
-              <Health />
+              {!replay && <Health />}
               <form
                 id="connect"
                 onSubmit={(event) => {
@@ -404,7 +444,7 @@ export function App() {
                   </button>
                 </div>
               </fieldset>
-              <label className="file-label">
+              <label hidden={!!replay} className="file-label">
                 Open snapshot
                 <input
                   id="snapshot"
@@ -424,7 +464,7 @@ export function App() {
                 />
               </label>
             </div>
-            <p className="hint">
+            <p hidden={!!replay} className="hint">
               Inspect the full structured state. Tokens stay in page memory.
             </p>
           </section>
@@ -446,7 +486,13 @@ export function App() {
             } as CSSProperties
           }
         >
-          <div className="board-column">
+          <div
+            className="board-column"
+            aria-busy={replay?.loading || undefined}
+            data-replay-loading={
+              replay?.loading && !!snapshot ? true : undefined
+            }
+          >
             <MapPanel
               animateBoard={animateBoard}
               onBoardWidthChange={setBoardWidth}
@@ -615,7 +661,7 @@ export function App() {
                 <summary>Match details and player statistics</summary>
                 <p id="boundary">
                   {snapshot &&
-                    `${view.connected ? "Live match" : "Snapshot · read only"} · Revision ${snapshot.summary.revision} · Frame ${obs?.game_state.frame ?? "unavailable"} · ${snapshot.summary.match_id}`}
+                    `${replay ? "Saved match · read only" : view.connected ? "Live match" : "Snapshot · read only"} · Revision ${snapshot.summary.revision} · Frame ${obs?.game_state.frame ?? "unavailable"} · ${snapshot.summary.match_id}`}
                 </p>
 
                 <Details

@@ -291,10 +291,11 @@ and credential handling. Track this deferred investigation in
   without double counting, and label totals as partial or unavailable when Pi
   lacks cost data. Treat subscription usage as unavailable when Pi supplies no
   cost.
-- [ ] Review saved matches in the browser. Open a completed local run in the
+- [x] Review saved matches in the browser. Open a completed local run in the
   existing viewer and step through turns and committed actions using the command
   journal and checkpoints. Show rejected commands alongside the board revision
-  they targeted. Display recorded positions without starting mGBA.
+  they targeted. Display recorded positions without starting mGBA. See the
+  [saved match viewer](../README.md#review-a-saved-match).
 - [ ] Resume an interrupted `aw2-lab play` run. Reopen an existing private run
   directory, restore the latest committed position, and reconnect the human and
   AI seats. Verify that recovery after an interruption during a command preserves
