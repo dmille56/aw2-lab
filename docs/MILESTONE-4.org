@@ -1147,6 +1147,15 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     tool calls, rejections, rollbacks, and tokens alongside board outcomes.
     The analysis used the recorded runs. The candidate replays remain proposed.
 
+*** TODO Show enemy captures that can finish next turn and highlight legal attacks that delay them
+    In the AI turn brief, flag visible enemy captures that can finish on the
+    enemy's next turn. Highlight legal attacks that can reduce the capturer's
+    health enough to delay completion or destroy the unit.
+
+    Use Red's Day 10 on Little Island from the December 4 AI-vs-AI match as
+    the example. Tank #28 could fire from (7,5) at Infantry #19 on (8,5)
+    and prevent Blue from completing the deciding capture.
+
 ** DONE Investigate APC actions failing during human play
    In the latest =aw2-lab play= session, on day 13 the APC could not move and
    wait or move and supply. Determine what caused the issue, fix it, and verify
