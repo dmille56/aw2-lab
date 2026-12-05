@@ -46,6 +46,7 @@ from aw2_lab.local_launch import LocalLaunch
 from aw2_lab.map_catalog import MAPS_BY_ID
 from aw2_lab.match_contract import CO_ID_VALUES, CommandStatus, MatchLifecycle, PlayerSlot
 from aw2_lab.match_events import MatchUpdatedEvent, SnapshotEvent
+from aw2_lab.replay_thinking import TURN_BRIEF_MARKER
 from aw2_lab.sdk import AsyncAW2Client, SDKError, WaitTimeout
 from aw2_lab.turn_brief import BriefFormat, TurnBrief, build_turn_brief, compact_turn_brief
 
@@ -460,7 +461,7 @@ async def ai_player(
                         )
                     else:
                         rendered = brief.model_dump_json()
-                    instruction = f"{instruction}\nCurrent turn brief: {rendered}"
+                    instruction = f"{instruction}{TURN_BRIEF_MARKER}{rendered}"
                     print(
                         f"AI {slot.value}: playing turn {budget.started} "
                         f"(attempt {attempt}/{attempts}, private log: {log})",

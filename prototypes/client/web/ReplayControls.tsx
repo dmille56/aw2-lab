@@ -13,11 +13,13 @@ type ReplayStep = {
     day: number | null;
     player: number | null;
     finished: boolean;
+    has_thinking_log?: boolean;
   } | null;
   status: string | null;
   action: GameplayAction | null;
   player_slot: string | null;
   error: string | null;
+  action_thinking_id?: string | null;
 };
 
 type Timeline = {
@@ -161,6 +163,7 @@ export function useReplay(token: string | null) {
   const loading =
     !timelineError && (!timeline || (revision !== null && !current));
   return {
+    token,
     timeline,
     index,
     setIndex,
@@ -170,6 +173,90 @@ export function useReplay(token: string | null) {
     error: timelineError || (current?.error ?? ""),
     loading,
   };
+}
+
+type Thinking = { blocks: string[]; truncated: boolean; unavailable: boolean };
+
+function validateThinking(value: unknown): Thinking {
+  const data = value as
+    (Partial<Thinking> & { contract_version?: number }) | null;
+  if (
+    data?.contract_version !== 1 ||
+    !Array.isArray(data.blocks) ||
+    !data.blocks.every((block) => typeof block === "string") ||
+    typeof data.truncated !== "boolean" ||
+    typeof data.unavailable !== "boolean"
+  )
+    throw new Error("Invalid saved thinking response.");
+  return data as Thinking;
+}
+
+function ThinkingPanel({
+  target,
+  scope,
+  token,
+}: {
+  target: number | string;
+  scope: "turn" | "action";
+  token: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [result, setResult] = useState<{
+    target: number | string;
+    thinking: Thinking | null;
+  } | null>(null);
+  const current = result?.target === target ? result : null;
+  const loaded = current !== null;
+
+  useEffect(() => {
+    if (!open || loaded) return;
+    const controller = new AbortController();
+    void request(
+      `/replay/${scope}s/${target}/thinking`,
+      token,
+      controller.signal,
+    )
+      .then(validateThinking)
+      .then((thinking) => {
+        if (!controller.signal.aborted) setResult({ target, thinking });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setResult({ target, thinking: null });
+      });
+    return () => controller.abort();
+  }, [loaded, open, scope, target, token]);
+
+  const thinking = current?.thinking;
+  return (
+    <details
+      className="replay-thinking"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>AI thinking for this {scope}</summary>
+      {open && (
+        <div className="replay-thinking-content" aria-busy={!loaded}>
+          {!loaded ? (
+            <p role="status">Loading recorded thinking…</p>
+          ) : !thinking || thinking.unavailable ? (
+            <p role="status">The AI log for this {scope} is unavailable.</p>
+          ) : thinking.blocks.length ? (
+            thinking.blocks.map((block, index) => (
+              <pre key={index}>{block}</pre>
+            ))
+          ) : (
+            <p role="status">
+              {scope === "action"
+                ? "No recorded thinking was linked to this action."
+                : "No thinking was recorded for this turn."}
+            </p>
+          )}
+          {thinking?.truncated && (
+            <p>The recorded thinking excerpt reached its size limit.</p>
+          )}
+        </div>
+      )}
+    </details>
+  );
 }
 
 export function ReplayControls({
@@ -414,6 +501,20 @@ export function ReplayControls({
         )}
       </div>
       {step.error && <p className="replay-rejection">{step.error}</p>}
+      {step.action_thinking_id && (
+        <ThinkingPanel
+          scope="action"
+          target={step.action_thinking_id}
+          token={replay.token}
+        />
+      )}
+      {steps[turn.start].turn?.has_thinking_log && (
+        <ThinkingPanel
+          scope="turn"
+          target={steps[turn.start].revision}
+          token={replay.token}
+        />
+      )}
     </section>
   );
 }

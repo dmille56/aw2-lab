@@ -17,6 +17,7 @@ from aw2_lab.checkpoint_store import CheckpointStore
 from aw2_lab.command_journal import JournalEvent, new_journal_entry
 from aw2_lab.match_contract import CommandStatus, ErrorBody, ErrorCode
 from aw2_lab.replay import ReplayError, open_replay
+from aw2_lab.replay_thinking import TURN_BRIEF_MARKER, index_thinking_logs
 
 
 def png_checkpoint(memory, *, oversized=False):
@@ -133,3 +134,167 @@ def test_replay_endpoints_only_serve_authorized_read_only_views(memory, tmp_path
         assert "slot_credential_hashes" not in state.text
         assert client.get("/replay/positions/0", headers=headers).status_code == 404
         assert client.post("/replay/positions/1", headers=headers).status_code == 405
+
+
+def pi_message(role, content, *, kind="message_end"):
+    return {"type": kind, "message": {"role": role, "content": content}}
+
+
+def pi_brief(slot, revision):
+    brief = json.dumps({"player_slot": slot, "revision": revision})
+    return pi_message("user", [{"type": "text", "text": TURN_BRIEF_MARKER + brief}])
+
+
+def pi_thinking(text, **kwargs):
+    return pi_message(
+        "assistant",
+        [{"type": "thinking", "thinking": text, "thinkingSignature": "ignored signature"}],
+        **kwargs,
+    )
+
+
+def write_pi_log(root, slot, name, *events):
+    path = root / slot / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("\n".join(json.dumps(event) for event in events) + "\n")
+    return path
+
+
+def test_replay_thinking_endpoint_matches_the_turn_and_redacts_credentials(memory, tmp_path):
+    saved_run(memory, tmp_path)
+    match = json.loads((tmp_path / "match.json").read_text())["match_id"]
+    (tmp_path / "slot_1.token").write_text("test-player-token")
+    (tmp_path / "operator").write_text("test-operator-token")
+    (tmp_path / "views.json").write_text(
+        json.dumps({"Player 1": "http://localhost/#launch=ticket"})
+    )
+    (tmp_path / "index.html").touch()
+    path = write_pi_log(
+        tmp_path,
+        "slot_1",
+        "turn-61.jsonl",
+        {"type": "session", "id": match},
+        pi_brief("slot_1", 1),
+        pi_thinking("Duplicate streamed delta", kind="message_update"),
+        pi_thinking("Test route\nUse test-player-token", kind="turn_end"),
+        pi_thinking("Test route\nUse test-player-token"),
+        pi_brief("slot_1", 2),
+        pi_thinking("Retry uses test-operator-token, ticket and test-replay-token"),
+        pi_message("toolResult", [{"type": "thinking", "thinking": "Unrelated tool result"}]),
+    )
+    with path.open("a") as log:
+        log.write('{"partial":')
+    replay = open_replay(tmp_path, memory[0])
+    assert replay.timeline.steps[0].turn.has_thinking_log
+    assert not replay.timeline.steps[1].turn.has_thinking_log
+    app = create_replay_app(replay, "test-replay-token", assets=tmp_path)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        url = "/replay/turns/1/thinking"
+        assert client.get(url).status_code == 401
+        headers = {"Authorization": "Bearer test-replay-token"}
+        response = client.get(url, headers=headers)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json()["blocks"] == [
+            "Test route\nUse [redacted]",
+            "Retry uses [redacted], [redacted] and [redacted]",
+        ]
+        timeline = client.get("/replay/timeline", headers=headers)
+        assert "Test route" not in timeline.text
+        assert client.get("/replay/turns/2/thinking", headers=headers).status_code == 404
+        path.unlink()
+        assert client.get(url, headers=headers).json()["unavailable"] is True
+        assert client.get("/replay/positions/1", headers=headers).status_code == 200
+
+
+def test_thinking_index_skips_unmatched_and_ambiguous_logs(tmp_path):
+    match_id = uuid4()
+    write_pi_log(tmp_path, "slot_1", "turn-1.jsonl", pi_brief("slot_1", 1))
+    write_pi_log(tmp_path, "slot_1", "turn-2.jsonl", pi_brief("slot_1", 1))
+    write_pi_log(tmp_path, "slot_1", "turn-3.jsonl", pi_brief("slot_2", 2))
+    write_pi_log(tmp_path, "slot_2", "turn-4.jsonl", pi_brief("slot_2", 3))
+    write_pi_log(
+        tmp_path,
+        "slot_2",
+        "turn-5.jsonl",
+        {"type": "session", "id": str(uuid4())},
+        pi_brief("slot_2", 2),
+    )
+    assert not index_thinking_logs(tmp_path, match_id, {1: "slot_1", 2: "slot_2"}).paths
+
+
+def test_thinking_excerpt_is_bounded_and_handles_empty_logs(tmp_path):
+    match_id = uuid4()
+    write_pi_log(tmp_path, "slot_1", "turn-1.jsonl", pi_brief("slot_1", 1))
+    write_pi_log(
+        tmp_path, "slot_1", "turn-2.jsonl", pi_brief("slot_1", 2), pi_thinking("x" * 70_000)
+    )
+    logs = index_thinking_logs(tmp_path, match_id, {1: "slot_1", 2: "slot_1"})
+    empty = logs.read(1, replay_token="")
+    assert not empty.blocks and not empty.truncated and not empty.unavailable
+    excerpt = logs.read(2, replay_token="")
+    assert excerpt.truncated and len(excerpt.blocks[0]) == 64 * 1024
+
+
+def pi_action_response(text, call_id, tool):
+    event = pi_thinking(text)
+    event["message"]["content"].append({"type": "toolCall", "name": tool, "id": call_id})
+    return event
+
+
+def pi_action_result(command_id, call_id, tool, *, wrapped=True):
+    command = {"command_id": command_id}
+    body = {"command": command} if wrapped else command
+    return {
+        "type": "tool_execution_end",
+        "toolCallId": call_id,
+        "toolName": tool,
+        "result": {"structuredContent": {"structuredContent": body}},
+    }
+
+
+def test_action_thinking_uses_exact_tool_and_command_ids_at_a_turn_boundary(memory, tmp_path):
+    journal = saved_run(memory, tmp_path)
+    entries = [json.loads(line) for line in journal.read_bytes().splitlines()[:-1]]
+    end_id, reject_id = (entry["command_id"] for entry in entries[1:3])
+    wrong_id = str(uuid4())
+    (tmp_path / "index.html").touch()
+    (tmp_path / "slot_1.token").write_text("test-player-token")
+    play = "mcp__aw2__play_action"
+    end = "mcp__aw2__end_turn"
+    lookup = "mcp__aw2__wait_for_command"
+    write_pi_log(
+        tmp_path,
+        "slot_1",
+        "turn-1.jsonl",
+        pi_brief("slot_1", 1),
+        pi_thinking("Unrelated turn-level planning"),
+        pi_action_response("A different action", "other", play),
+        pi_action_result(wrong_id, "other", play),
+        pi_action_result(end_id, "no-message", play),
+        pi_action_response("A status check", "status", lookup),
+        pi_action_result(end_id, "status", lookup),
+        pi_action_response("End turn with test-player-token", "end", end),
+        pi_action_result(end_id, "end", end, wrapped=False),
+        pi_action_response("Later duplicate of the end turn", "retry", play),
+        pi_action_result(end_id, "retry", play),
+        pi_action_response("Thinking for a rejected command", "reject", play),
+        pi_action_result(reject_id, "reject", play),
+    )
+    replay = open_replay(tmp_path, memory[0])
+    assert str(replay.timeline.steps[1].action_thinking_id) == end_id
+    assert replay.timeline.steps[1].revision == 2
+    assert str(replay.timeline.steps[2].action_thinking_id) == reject_id
+    app = create_replay_app(replay, "test-replay-token", assets=tmp_path)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        url = f"/replay/actions/{end_id}/thinking"
+        assert client.get(url).status_code == 401
+        headers = {"Authorization": "Bearer test-replay-token"}
+        response = client.get(url, headers=headers)
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json()["blocks"] == ["End turn with [redacted]"]
+        rejected = client.get(f"/replay/actions/{reject_id}/thinking", headers=headers)
+        assert rejected.json()["blocks"] == ["Thinking for a rejected command"]
+        assert (
+            client.get(f"/replay/actions/{wrong_id}/thinking", headers=headers).status_code == 404
+        )

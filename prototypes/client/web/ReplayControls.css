@@ -6,6 +6,11 @@
   padding: 14px 18px;
 }
 
+.replay-thinking summary {
+  font-size: 0.88rem;
+  font-weight: 650;
+}
+
 main.replay-workspace {
   padding-block-start: 0;
 }
@@ -205,6 +210,36 @@ main.replay-workspace {
   border-radius: 6px;
   font-size: 0.83rem;
   padding: 6px 10px;
+}
+
+.replay-thinking {
+  border-block-start: 1px solid var(--border);
+  min-width: 0;
+  padding-block-start: 8px;
+}
+
+.replay-thinking-content {
+  background: var(--page);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  margin-block-start: 8px;
+  max-height: min(320px, 45vh);
+  overflow: auto;
+  padding: 8px 12px;
+}
+
+.replay-thinking-content pre {
+  font: inherit;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.replay-thinking-content pre + pre {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 8px;
 }
 
 [data-replay-loading] #map-scroll {

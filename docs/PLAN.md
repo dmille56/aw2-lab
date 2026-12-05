@@ -296,6 +296,9 @@ and credential handling. Track this deferred investigation in
   journal and checkpoints. Show rejected commands alongside the board revision
   they targeted. Display recorded positions without starting mGBA. See the
   [saved match viewer](../README.md#review-a-saved-match).
+- [x] Show recorded AI thinking for the selected replay turn. Read thinking
+  exposed by the provider and saved in the private Pi logs, and associate it
+  with the replay turn using the starting board revision and player slot.
 - [ ] Resume an interrupted `aw2-lab play` run. Reopen an existing private run
   directory, restore the latest committed position, and reconnect the human and
   AI seats. Verify that recovery after an interruption during a command preserves

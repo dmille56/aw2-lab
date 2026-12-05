@@ -5,6 +5,7 @@ from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from secrets import compare_digest
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -13,6 +14,7 @@ from aw2_lab.api.client_web import configure_client
 from aw2_lab.api_contract import StateResponse
 from aw2_lab.checkpoint import CheckpointError
 from aw2_lab.replay import ReplayTimeline, SavedReplay
+from aw2_lab.replay_thinking import ReplayThinking
 
 
 def create_replay_app(
@@ -36,6 +38,21 @@ def create_replay_app(
     @app.get("/replay/timeline", dependencies=[Depends(authorize)])
     def timeline() -> ReplayTimeline:
         return replay.timeline
+
+    @app.get("/replay/turns/{revision}/thinking", dependencies=[Depends(authorize)])
+    def thinking(revision: int) -> ReplayThinking:
+        if replay.thinking_logs is None or revision not in replay.thinking_logs.paths:
+            raise HTTPException(status_code=404, detail="No AI log was matched to this turn.")
+        return replay.thinking_logs.read(revision, replay_token=token)
+
+    @app.get("/replay/actions/{command_id}/thinking", dependencies=[Depends(authorize)])
+    def action_thinking(command_id: UUID) -> ReplayThinking:
+        source = replay.action_thinking.get(command_id)
+        if replay.thinking_logs is None or source is None:
+            raise HTTPException(status_code=404, detail="No AI log was matched to this action.")
+        return replay.thinking_logs.read(
+            source.turn_revision, replay_token=token, action=(command_id, source.action_kind)
+        )
 
     @app.get("/replay/positions/{revision}", dependencies=[Depends(authorize)])
     def position(revision: int) -> StateResponse:

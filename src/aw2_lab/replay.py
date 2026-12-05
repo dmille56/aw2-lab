@@ -11,7 +11,7 @@ import webbrowser
 import zlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from uuid import UUID
 
@@ -38,6 +38,7 @@ from aw2_lab.match_observation import (
     UnitIdentityObservation,
 )
 from aw2_lab.play import PlayError, bind_local, port_number, validate_client_assets
+from aw2_lab.replay_thinking import ReplayActionSource, ReplayThinkingLogs, index_thinking_logs
 from aw2_lab.state_decoder import decode_snapshot
 from aw2_lab.state_model import ValueStatus
 from aw2_lab.state_validation import BattleLayout, BattleMemorySnapshot, load_battle_layout
@@ -60,6 +61,7 @@ class ReplayTurn(ContractModel):
     day: int | None
     player: int | None
     finished: bool
+    has_thinking_log: bool = False
 
 
 class ReplayStep(ContractModel):
@@ -72,6 +74,7 @@ class ReplayStep(ContractModel):
     action: GameplayAction | None = None
     player_slot: PlayerSlot | None = None
     error: str | None = None
+    action_thinking_id: UUID | None = None
 
 
 class ReplayTimeline(ContractModel):
@@ -86,6 +89,8 @@ class SavedReplay:
     store: CheckpointStore
     checkpoints: dict[int, UUID]
     layout: BattleLayout
+    thinking_logs: ReplayThinkingLogs | None = None
+    action_thinking: dict[UUID, ReplayActionSource] = field(default_factory=dict)
 
     def state(self, revision: int) -> StateResponse:
         manifest, state = self.store.load(self.checkpoints[revision])
@@ -149,12 +154,63 @@ def open_replay(root: Path, layout: BattleLayout) -> SavedReplay:
         checkpoints,
         layout,
     )
+    annotated = tuple(_with_turn(replay, step, current.revision) for step in steps)
+    turn_slots = {
+        step.revision: f"slot_{step.turn.player}"
+        for step in annotated
+        if step.turn is not None and not step.turn.finished and step.turn.player is not None
+    }
+    logs = index_thinking_logs(root, match_id, turn_slots)
+    submitted_at = {entry.command_id: entry.accepted_revision for entry in entries}
+    action_thinking = _action_thinking_sources(annotated, turn_slots, submitted_at, logs)
     return replace(
         replay,
         timeline=replay.timeline.model_copy(
-            update={"steps": tuple(_with_turn(replay, step, current.revision) for step in steps)}
+            update={
+                "steps": tuple(
+                    step.model_copy(
+                        update={
+                            "turn": step.turn.model_copy(update={"has_thinking_log": True})
+                            if step.turn is not None and step.revision in logs.paths
+                            else step.turn,
+                            "action_thinking_id": step.action_thinking_id
+                            if step.action_thinking_id in action_thinking
+                            else None,
+                        }
+                    )
+                    for step in annotated
+                )
+            }
         ),
+        thinking_logs=logs,
+        action_thinking=action_thinking,
     )
+
+
+def _action_thinking_sources(
+    steps: tuple[ReplayStep, ...],
+    turn_slots: dict[int, str],
+    submitted_at: dict[UUID, int],
+    logs: ReplayThinkingLogs,
+) -> dict[UUID, ReplayActionSource]:
+    sources = {}
+    for step in steps:
+        command_id = step.action_thinking_id
+        if command_id is None or step.action is None or step.player_slot is None:
+            continue
+        # End Turn displays the next player's board. Use the pre-action revision
+        # and submitting slot to find the log for the player who issued it.
+        start = max(
+            (
+                revision
+                for revision, slot in turn_slots.items()
+                if slot == step.player_slot and revision <= submitted_at[command_id]
+            ),
+            default=None,
+        )
+        if start is not None and start in logs.paths:
+            sources[command_id] = ReplayActionSource(start, step.action.kind)
+    return sources
 
 
 def _with_turn(replay: SavedReplay, step: ReplayStep, latest: int) -> ReplayStep:
@@ -213,6 +269,7 @@ def _step(entry: CommandJournalEntry, checkpoints: dict[int, UUID]) -> ReplaySte
         action=action,
         player_slot=slot,
         error=entry.error.message if entry.error else None,
+        action_thinking_id=entry.command_id if action is not None else None,
     )
 
 

@@ -107,6 +107,9 @@ The browser opens the board viewer with a read-only timeline. Choose a day and
 player in the turn picker, then select an action from that turn. Use Left and
 Right to step by action, or hold Shift to step by turn. The Rejections menu jumps
 to a rejected command and shows its reason and targeted board when saved.
+Open **AI thinking for this action** to see thinking from the response that
+issued the selected command when the saved Pi log links them. **AI thinking
+for this turn** shows all provider-exposed thinking saved for that turn.
 
 Replay reads the saved journal and checkpoints and uses the ROM's lookup
 tables to decode each selected position. It runs without mGBA or Pi and leaves
