@@ -291,6 +291,20 @@ and credential handling. Track this deferred investigation in
   without double counting, and label totals as partial or unavailable when Pi
   lacks cost data. Treat subscription usage as unavailable when Pi supplies no
   cost.
+- [ ] Review saved matches in the browser. Open a completed local run in the
+  existing viewer and step through turns and committed actions using the command
+  journal and checkpoints. Show rejected commands alongside the board revision
+  they targeted. Display recorded positions without starting mGBA.
+- [ ] Resume an interrupted `aw2-lab play` run. Reopen an existing private run
+  directory, restore the latest committed position, and reconnect the human and
+  AI seats. Verify that recovery after an interruption during a command preserves
+  committed moves and prevents duplicate execution.
+- [ ] Build a repeatable AI tactical benchmark suite. Extend the checkpoint
+  benchmarks with missed captures, poor purchases, and attacks without support
+  from recorded matches. Compare prompt and tool variants from the same positions
+  with a fixed opponent reply policy. Record board outcomes, turn completion,
+  rejected commands, latency, and inference cost. For broader tournament
+  comparisons, use multiple maps and swap sides in group-stage games.
 
 ## Validation and research uncertainties
 
