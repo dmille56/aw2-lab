@@ -390,14 +390,23 @@ async def test_provision_uses_distinct_join_credentials_and_follows_start_receip
             return SimpleNamespace(match=summary)
 
     monkeypatch.setattr(play, "AsyncAW2Client", Player)
+    recorded = Mock()
+
+    def start(*args):
+        recorded.assert_called_once()
+        return SimpleNamespace(command_id=uuid4())
+
+    operator.start.side_effect = start
     if status is CommandStatus.COMPLETED:
         actual, credentials = await play.provision(
-            operator, play.VERIFIED_CONFIGURATION, "http://test"
+            operator, play.VERIFIED_CONFIGURATION, "http://test", before_start=recorded
         )
         assert actual == mid and len(set(credentials.values())) == 2
     else:
         with pytest.raises(play.PlayError, match="startup rejected"):
-            await play.provision(operator, play.VERIFIED_CONFIGURATION, "http://test")
+            await play.provision(
+                operator, play.VERIFIED_CONFIGURATION, "http://test", before_start=recorded
+            )
     assert len({token for _, token, _ in joined}) == 2
     assert all(token != invitation for _, token, invitation in joined)
     operator.start.assert_awaited_once_with(mid, 2)

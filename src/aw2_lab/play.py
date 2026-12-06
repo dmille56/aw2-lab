@@ -11,9 +11,10 @@ import secrets
 import shutil
 import signal
 import socket
+import sys
 import webbrowser
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from importlib.resources import files
@@ -38,14 +39,26 @@ from aw2_lab.api_contract import (
     VERIFIED_CONFIGURATION,
     MatchConfiguration,
     StateResponse,
+    configuration_from_controller,
     default_players,
 )
 from aw2_lab.api_validation import validate_configuration
+from aw2_lab.authorization import AuthorizationError
+from aw2_lab.checkpoint import CheckpointError
 from aw2_lab.emulator import EmulatorMode, EmulatorSettings
 from aw2_lab.local_launch import LocalLaunch
 from aw2_lab.map_catalog import MAPS_BY_ID
 from aw2_lab.match_contract import CO_ID_VALUES, CommandStatus, MatchLifecycle, PlayerSlot
 from aw2_lab.match_events import MatchUpdatedEvent, SnapshotEvent
+from aw2_lab.play_resume import (
+    HostSettings,
+    ResumeError,
+    RunMetadata,
+    SavedPlayRun,
+    load_play_run,
+    lock_play_run,
+    replace_private_file,
+)
 from aw2_lab.replay_thinking import TURN_BRIEF_MARKER
 from aw2_lab.sdk import AsyncAW2Client, SDKError, WaitTimeout
 from aw2_lab.turn_brief import BriefFormat, TurnBrief, build_turn_brief, compact_turn_brief
@@ -116,7 +129,11 @@ def optional_limit(value: str) -> int | None:
 
 
 def parser() -> argparse.ArgumentParser:
-    result = argparse.ArgumentParser(prog="aw2-lab play", description=__doc__)
+    result = argparse.ArgumentParser(
+        prog="aw2-lab play",
+        description=__doc__,
+        epilog="Resume a saved match with aw2-lab play resume --help.",
+    )
     result.add_argument("mode", choices=("pvp", "ai-vs-player", "ai-vs-ai"))
     result.add_argument(
         "--map",
@@ -160,18 +177,37 @@ def parser() -> argparse.ArgumentParser:
     return result
 
 
-def add_runtime_arguments(result: argparse.ArgumentParser) -> None:
-    result.add_argument("--rom", type=Path, default=os.environ.get("AW2_ROM_PATH"))
-    result.add_argument(
-        "--save-profile", type=Path, default=os.environ.get("AW2_SAVE_PROFILE_PATH")
+def resume_parser() -> argparse.ArgumentParser:
+    result = argparse.ArgumentParser(
+        prog="aw2-lab play resume", description="Resume a saved match at its committed position."
     )
+    result.add_argument("resume_dir", type=Path)
+    result.add_argument("--human-slot", type=int, choices=(1, 2, 3, 4), help="for older mixed runs")
+    result.add_argument("--model", help="default Pi provider/model for the saved AI seats")
+    for slot in range(1, 5):
+        result.add_argument(f"--model-{slot}", help=f"Pi provider/model for AI seat {slot}")
+    result.add_argument("--no-browser", action="store_true")
+    result.add_argument("--max-ai-turns", type=int, default=0, help="AI turn limit for this launch")
+    add_runtime_arguments(result, resuming=True)
+    add_ai_arguments(result, resuming=True)
+    return result
+
+
+def add_runtime_arguments(result: argparse.ArgumentParser, *, resuming: bool = False) -> None:
+    result.add_argument("--rom", type=Path, default=os.environ.get("AW2_ROM_PATH"))
+    if resuming:
+        result.set_defaults(save_profile=None, emulator_mode=None)
+    else:
+        result.add_argument(
+            "--save-profile", type=Path, default=os.environ.get("AW2_SAVE_PROFILE_PATH")
+        )
+        result.add_argument("--emulator-mode", choices=tuple(EmulatorMode), default="headless")
     result.add_argument(
         "--client-dist",
         type=Path,
         default=os.environ.get("AW2_CLIENT_DIST", "prototypes/client/dist"),
     )
     result.add_argument("--sprite-pack", type=Path, default=os.environ.get("AW2_CLIENT_SPRITES"))
-    result.add_argument("--emulator-mode", choices=tuple(EmulatorMode), default="headless")
     result.add_argument("--mgba-headless")
     result.add_argument("--mgba-windowed")
     result.add_argument("--port", type=port_number, default=0)
@@ -187,23 +223,23 @@ def add_runtime_arguments(result: argparse.ArgumentParser) -> None:
     )
 
 
-def add_ai_arguments(result: argparse.ArgumentParser) -> None:
+def add_ai_arguments(result: argparse.ArgumentParser, *, resuming: bool = False) -> None:
     result.add_argument(
         "--ai-mcp-profile",
         choices=("standard", "compact"),
-        default="standard",
+        default=None if resuming else "standard",
         help="model-facing MCP tools and turn replies (default: standard)",
     )
     result.add_argument(
         "--thinking",
         choices=("off", "minimal", "low", "medium", "high", "xhigh", "max"),
-        default="medium",
+        default=None if resuming else "medium",
     )
-    result.add_argument("--ai-turn-timeout", type=positive, default=600)
+    result.add_argument("--ai-turn-timeout", type=positive, default=None if resuming else 600)
     result.add_argument(
         "--ai-turn-attempts",
         type=turn_attempts,
-        default=3,
+        default=None if resuming else 3,
         help="host attempts per AI turn; a turn left open by an attempt is resumed within this bound",
     )
 
@@ -273,10 +309,16 @@ def private_file(path: Path, text: str) -> None:
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "w") as output:
         output.write(text)
+        output.flush()
+        os.fsync(output.fileno())
 
 
 async def provision(
-    client: AsyncAW2Client, config: MatchConfiguration, base_url: str
+    client: AsyncAW2Client,
+    config: MatchConfiguration,
+    base_url: str,
+    *,
+    before_start: Callable[[UUID, dict[PlayerSlot, str]], None] | None = None,
 ) -> tuple[UUID, dict[PlayerSlot, str]]:
     summary = await client.create_match(config)
     credentials = {}
@@ -289,6 +331,8 @@ async def provision(
             )
         summary = joined.match
         credentials[slot] = token
+    if before_start is not None:
+        before_start(summary.match_id, credentials)
     receipt = await client.start(summary.match_id, summary.revision)
     result = await client.wait_for_command(summary.match_id, receipt.command_id, timeout=120)
     if result.status is not CommandStatus.COMPLETED:
@@ -321,6 +365,7 @@ class TurnBudget:
     started: int = 0
     completed: int = 0
     cost: InferenceCost = field(default_factory=InferenceCost)
+    log_offset: int = 0
 
 
 FIRST_TURN_INSTRUCTION = (
@@ -378,13 +423,16 @@ async def ai_player(
     mcp_profile: BriefFormat = "standard",
     render_initial_brief: Callable[[StateResponse, TurnBrief], str] | None = None,
     on_ai_cost: Callable[[PlayerSlot, InferenceCost], None] | None = None,
+    host_root: Path | None = None,
 ) -> None:
     if attempts < 1:
         raise ValueError("AI turn attempts must be at least 1")
     directory = run_dir / slot.value
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    host_directory = host_root / slot.value if host_root is not None else directory
     prompt = files("aw2_lab").joinpath("ai_prompt.md").read_text()
     host_command, env = prepare_pi(
-        directory,
+        host_directory,
         url=base_url + "/mcp/",
         token=token,
         match_id=match_id,
@@ -433,11 +481,12 @@ async def ai_player(
             battle = state.observation.game_state.battle.value if state.observation else None
             day = battle.day if battle else None
             own_slot = int(slot.value[-1])
-            log = directory / f"turn-{budget.started}.jsonl"
+            turn_number = budget.log_offset + budget.started
+            log = directory / f"turn-{turn_number}.jsonl"
             committed = battle
             changed = False
             turn_label = (
-                f"[AI {own_slot} · Day {day if day is not None else '?'} · Turn {budget.started}"
+                f"[AI {own_slot} · Day {day if day is not None else '?'} · Turn {turn_number}"
             )
             turn_prefix = f"{turn_label}]"
             if log_mode:
@@ -463,12 +512,12 @@ async def ai_player(
                         rendered = brief.model_dump_json()
                     instruction = f"{instruction}{TURN_BRIEF_MARKER}{rendered}"
                     print(
-                        f"AI {slot.value}: playing turn {budget.started} "
+                        f"AI {slot.value}: playing turn {turn_number} "
                         f"(attempt {attempt}/{attempts}, private log: {log})",
                         flush=True,
                     )
                     prefix = f"{turn_label} · Attempt {attempt}/{attempts}]"
-                    with log.open("ab") as output:
+                    with log.open("xb" if attempt == 1 else "ab") as output:
                         async with follow_ai_log(
                             log,
                             offset=output.tell(),
@@ -487,7 +536,7 @@ async def ai_player(
                                         *base_command,
                                         instruction,
                                         env=env,
-                                        cwd=directory,
+                                        cwd=host_directory,
                                         stdout=output,
                                         stderr=output,
                                         start_new_session=True,
@@ -529,7 +578,7 @@ async def ai_player(
                                 else "no action committed"
                             )
                             print(
-                                f"AI {slot.value}: turn {budget.started} is still open after "
+                                f"AI {slot.value}: turn {turn_number} is still open after "
                                 f"{reason}; continuing with the current state "
                                 f"(attempt {attempt + 1}/{attempts})",
                                 flush=True,
@@ -643,36 +692,157 @@ async def run(
     logging.getLogger("httpx").setLevel(logging.WARNING)
     if stop.is_set():
         return
-    config = config or configuration(args)
     validate_runtime(args)
     if args.max_ai_turns < 0:
         raise PlayError("--max-ai-turns must be nonnegative")
-    slots = ai_slots(args.mode, args.human_slot, len(config.players))
-    executable = shutil.which(args.pi_bin) if slots else None
-    models = {
-        slot: getattr(args, f"model_{slot.value[-1]}") or args.model or default_model()
-        for slot in slots
-    }
-    if slots and (not executable or any(not value for value in models.values())):
-        raise PlayError(
-            "AI requires Pi and a configured default model, --model, or --model-1/--model-2"
+    resume_dir = getattr(args, "resume_dir", None)
+    root = (
+        (
+            resume_dir
+            or args.run_dir
+            or Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
+            / "aw2-lab/play"
+            / str(uuid4())
         )
-    http_socket = bind_local(args.port)
+        .expanduser()
+        .resolve()
+    )
+    with ExitStack() as stack:
+        resumed = None
+        if resume_dir is not None:
+            if not root.is_dir():
+                raise ResumeError("Select an existing private play run directory.")
+            stack.enter_context(lock_play_run(root))
+            resumed = load_play_run(root)
+            args = resume_settings(args, resumed)
+            config = configuration_from_controller(resumed.manifest.match.configuration)
+            if resumed.metadata.host_settings is None:
+                await reject_live_legacy_run(resumed)
+        else:
+            config = config or configuration(args)
+
+        slots = ai_slots(args.mode, args.human_slot, len(config.players))
+        executable = shutil.which(args.pi_bin) if slots else None
+        models = {
+            slot: model
+            for slot in slots
+            if (
+                model := getattr(args, f"model_{slot.value[-1]}", None)
+                or args.model
+                or (default_model() if resumed is None else None)
+            )
+        }
+        if slots and (not executable or len(models) != len(slots)):
+            raise PlayError(
+                "AI requires Pi and an available model for each seat; use --model or --model-N."
+            )
+        if resumed is None:
+            try:
+                root.mkdir(parents=True, mode=0o700)
+            except FileExistsError:
+                raise PlayError(
+                    "Run directory already exists; choose a new directory to preserve existing games"
+                ) from None
+            stack.enter_context(lock_play_run(root))
+        await _serve_run(
+            args,
+            root,
+            config,
+            resumed,
+            models,
+            executable,
+            stop,
+            on_ready=on_ready,
+            on_result=on_result,
+            on_ai_cost=on_ai_cost,
+        )
+
+
+def resume_settings(args: argparse.Namespace, run: SavedPlayRun) -> argparse.Namespace:
+    saved = run.metadata.host_settings
+    mode = run.metadata.mode
+    if saved is not None and args.human_slot not in (None, saved.human_slot):
+        raise ResumeError("Resume uses the original human seat for this run.")
+    if saved is None and mode == "ai-vs-player" and args.human_slot is None:
+        raise ResumeError("For an older mixed run, specify the original --human-slot.")
+    human_slot = saved.human_slot if saved else args.human_slot or 1
+    player_count = len(run.manifest.match.configuration.player_slots)
+    if mode == "ai-vs-player" and human_slot > player_count:
+        raise ResumeError("The saved map does not have the requested human seat.")
+    values = vars(args) | {
+        "mode": mode,
+        "human_slot": human_slot,
+        "emulator_mode": run.manifest.emulator_mode,
+        "thinking": args.thinking or (saved.thinking if saved else "medium"),
+        "ai_mcp_profile": args.ai_mcp_profile or (saved.ai_mcp_profile if saved else "standard"),
+        "ai_turn_timeout": args.ai_turn_timeout or (saved.ai_turn_timeout if saved else 600),
+        "ai_turn_attempts": args.ai_turn_attempts or (saved.ai_turn_attempts if saved else 3),
+    }
+    if saved:
+        for slot, model in saved.models.items():
+            name = f"model_{slot.value[-1]}"
+            values[name] = values[name] or args.model or model
+    return argparse.Namespace(**values)
+
+
+async def reject_live_legacy_run(run: SavedPlayRun) -> None:
+    # Launchers predating the resume lock can still be serving the saved run.
+    async with httpx.AsyncClient(timeout=1, trust_env=False) as client:
+        try:
+            response = await client.get(run.metadata.base_url + "/health")
+            running = response.is_success and response.json() == {
+                "status": "ok",
+                "emulator": "running",
+            }
+        except httpx.HTTPError, ValueError:
+            return
+    if running:
+        raise ResumeError("A play server is still running at the old address; stop it first.")
+
+
+def bind_resume_port(port: int, used: tuple[int, ...]) -> socket.socket:
+    if port in used:
+        raise ResumeError(
+            "Choose a fresh HTTP port so old clients cannot reconnect to this launch."
+        )
+    for _ in range(16):
+        sock = bind_local(port)
+        if sock.getsockname()[1] not in used:
+            return sock
+        sock.close()
+    raise ResumeError("Cannot allocate a fresh local HTTP port.")
+
+
+async def _serve_run(
+    args: argparse.Namespace,
+    root: Path,
+    config: MatchConfiguration,
+    resumed: SavedPlayRun | None,
+    models: dict[PlayerSlot, str],
+    executable: str | None,
+    stop: asyncio.Event,
+    *,
+    on_ready: Callable[[UUID], None] | None,
+    on_result: Callable[[StateResponse], None] | None,
+    on_ai_cost: Callable[[PlayerSlot, InferenceCost], None] | None,
+) -> None:
+    host_settings = HostSettings(
+        human_slot=args.human_slot,
+        models=models,
+        thinking=args.thinking,
+        ai_mcp_profile=args.ai_mcp_profile,
+        ai_turn_timeout=args.ai_turn_timeout,
+        ai_turn_attempts=args.ai_turn_attempts,
+    )
+
+    http_socket = bind_resume_port(args.port, resumed.ports) if resumed else bind_local(args.port)
     try:
         with bind_local(args.bridge_port) as bridge_socket:
             bridge_port = bridge_socket.getsockname()[1]
         base_url = f"http://127.0.0.1:{http_socket.getsockname()[1]}"
-        root = args.run_dir or Path(
-            os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")
-        ) / "aw2-lab/play" / str(uuid4())
-        root = root.expanduser().resolve()
-        if root.exists():
-            raise PlayError(
-                "Run directory already exists; choose a new directory to preserve existing games"
-            )
-        root.mkdir(parents=True, mode=0o700)
-        operator = secrets.token_urlsafe(32)
-        private_file(root / "operator", operator)
+        operator = resumed.operator if resumed else secrets.token_urlsafe(32)
+        if not resumed:
+            private_file(root / "operator", operator)
         print(f"Private run directory: {root}", flush=True)
         app = create_app(
             settings=EmulatorSettings(
@@ -702,10 +872,40 @@ async def run(
         tasks: list[asyncio.Task[None] | asyncio.Task[StateResponse]] = []
         failure: asyncio.Future[BaseException] = loop.create_future()
 
+        def record_launch(match_id: UUID) -> None:
+            metadata = RunMetadata(
+                match_id=match_id,
+                base_url=base_url,
+                mode=args.mode,
+                bridge_port=bridge_port,
+                bridge_instance=app.state.emulator_launcher.instance_nonce,
+                previous_ports=resumed.ports if resumed else (),
+                host_settings=host_settings,
+            )
+            replace_private_file(root / "match.json", metadata.model_dump_json(indent=2) + "\n")
+
+        def before_start(match_id: UUID, credentials: dict[PlayerSlot, str]) -> None:
+            for slot, token in credentials.items():
+                private_file(root / f"{slot.value}.token", token)
+            record_launch(match_id)
+
         async def setup_match() -> tuple[UUID, dict[PlayerSlot, str]]:
             await wait_ready(base_url, server_task, args.startup_timeout)
             async with AsyncAW2Client(base_url, credential=operator) as client:
-                return await provision(client, config, base_url)
+                if resumed is None:
+                    return await provision(client, config, base_url, before_start=before_start)
+                match_id = resumed.metadata.match_id
+                state = await client.state(match_id)
+                if (
+                    state.summary.match_id != match_id
+                    or state.summary.lifecycle is not MatchLifecycle.PLAYABLE
+                    or not state.settled
+                    or state.observation is None
+                    or state.summary.revision <= resumed.manifest.match.revision
+                ):
+                    raise ResumeError("The server did not recover the run to a playable revision.")
+                record_launch(match_id)
+                return match_id, resumed.credentials
 
         stop_task = asyncio.create_task(stop.wait())
         setup_task = asyncio.create_task(setup_match())
@@ -723,29 +923,15 @@ async def run(
             if on_ready is not None:
                 on_ready(match_id)
             launch.match_id = match_id
-            for slot, token in credentials.items():
-                private_file(root / f"{slot.value}.token", token)
-            views = {}
-            for slot in (PlayerSlot.SLOT_1, PlayerSlot.SLOT_2):
-                if slot not in slots:
-                    views[f"Player {slot.value[-1]}"] = launch.browser_url(credentials[slot])
+            views = {
+                f"Player {slot.value[-1]}": launch.browser_url(token)
+                for slot, token in credentials.items()
+                if slot not in models
+            }
             if args.mode == "ai-vs-ai":
-                private_file(root / "watch.token", launch.watch_token)
+                replace_private_file(root / "watch.token", launch.watch_token)
                 views["Watch (read only)"] = launch.browser_url(launch.watch_token)
-            private_file(root / "views.json", json.dumps(views, indent=2) + "\n")
-            private_file(
-                root / "match.json",
-                json.dumps(
-                    {
-                        "match_id": str(match_id),
-                        "base_url": base_url,
-                        "mode": args.mode,
-                        "bridge_port": bridge_port,
-                        "bridge_instance": app.state.emulator_launcher.instance_nonce,
-                    }
-                )
-                + "\n",
-            )
+            replace_private_file(root / "views.json", json.dumps(views, indent=2) + "\n")
             print(
                 f"Match {match_id} ready: {args.mode}, {config.map_id}\nClient: {base_url}/client/\nPrivate launch links (one use, five minutes): {root / 'views.json'}\nPress Ctrl-C to stop owned processes; checkpoints are retained.",
                 flush=True,
@@ -756,7 +942,10 @@ async def run(
                         print(
                             f"Could not open {name}; use its private link in views.json", flush=True
                         )
-            budget = TurnBudget(args.max_ai_turns)
+            budget = TurnBudget(
+                args.max_ai_turns, log_offset=resumed.last_log_number if resumed else 0
+            )
+            host_root = root / "resumed-hosts" / str(uuid4()) if resumed else None
 
             def host_done(task: asyncio.Task[None]) -> None:
                 if not task.cancelled() and task.exception() is not None and not failure.done():
@@ -764,9 +953,8 @@ async def run(
                     assert error is not None
                     failure.set_result(error)
 
-            for slot in slots:
-                model = models[slot]
-                assert executable and model
+            for slot, model in models.items():
+                assert executable
                 task = asyncio.create_task(
                     ai_player(
                         slot=slot,
@@ -784,6 +972,7 @@ async def run(
                         log_mode=args.ai_log,
                         mcp_profile=args.ai_mcp_profile,
                         on_ai_cost=on_ai_cost,
+                        host_root=host_root,
                     )
                 )
                 task.add_done_callback(host_done)
@@ -842,14 +1031,16 @@ async def run(
 
 
 def main(argv: list[str] | None = None) -> None:
-    cli = parser()
-    args = cli.parse_args(argv)
+    options = sys.argv[1:] if argv is None else argv
+    resuming = options[:1] == ["resume"]
+    cli = resume_parser() if resuming else parser()
+    args = cli.parse_args(options[1:] if resuming else options)
     old_mask = os.umask(0o077)
     try:
         asyncio.run(run(args))
     except KeyboardInterrupt:
         pass
-    except (PlayError, SDKError, OSError, ValueError) as error:
+    except (PlayError, SDKError, OSError, ValueError, AuthorizationError, CheckpointError) as error:
         cli.exit(1, f"aw2-lab play: {error}\n")
     finally:
         os.umask(old_mask)

@@ -60,10 +60,8 @@ The match helper currently targets Linux/NixOS.
 Press Ctrl-C to stop the helper's server, emulator, and AI subprocesses. Data is
 retained under `$XDG_STATE_HOME/aw2-lab/play/` (normally
 `~/.local/state/aw2-lab/play/`), including checkpoints, private tokens, and AI logs.
-`--run-dir` selects a new private directory; existing directories are rejected
-rather than resetting a saved match. This command starts new matches; it does
-not resume existing runs or attach to another running server. Existing games
-and their processes are untouched. `--max-ai-turns N` bounds AI execution for
+`--run-dir` selects a new private directory. Existing directories are rejected
+when starting a new match. `--max-ai-turns N` bounds AI execution for
 short checks; `--ai-turn-timeout` bounds each host invocation. A failed host or
 an unfinished turn stops the helper with the private log path instead of silently
 repeating actions or model calls.
@@ -93,6 +91,24 @@ Terminal prefixes are colored by player. Set `NO_COLOR` for plain text.
 Redirected output is always plain.
 Both modes keep the full private `slot_N/turn-N.jsonl` log in the run directory
 for later inspection.
+
+## Resume a match
+
+```sh
+aw2-lab play resume /path/to/run
+```
+
+Use the same ROM and compatible mGBA build. The launcher restores the committed
+board, reconciles interrupted commands, and issues fresh browser links for the
+original human seats. AI seats start fresh conversations from the restored board
+with their saved models and settings. Previous logs and conversations stay in
+the run directory.
+The new server uses a fresh local port. Stop any earlier launcher for that run
+before resuming.
+
+For older AI runs without saved launcher settings, pass `--model` or
+`--model-N` for the AI seats. Older mixed runs also require the original
+`--human-slot`. Use `aw2-lab replay` for finished matches.
 
 ## Review a saved match
 
