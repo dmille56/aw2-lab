@@ -278,6 +278,13 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     - Use =--ai-log= for the summary or =--ai-log details= for tool payloads
       and any thinking text the provider makes available to Pi.
 
+*** TODO Show ordinary assistant text in AI logs and saved-match replay
+    Display ordinary assistant text output recorded in Pi's private JSONL logs
+    in the terminal =--ai-log details= view and in saved-match replay. Associate
+    replay text with the correct turn and, when it belongs to a tool action,
+    that action. Keep summary mode unchanged and handle turns or actions where
+    Pi records no ordinary assistant text.
+
 *** DONE Color the AI turn log prefix in the terminal
     In both =--ai-log= modes, color the full prefix, such as
     =[AI 2 · Day 1 · Turn 1 · Attempt 1/3]=, with a consistent color per AI
