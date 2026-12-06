@@ -4,8 +4,10 @@ import asyncio
 import json
 import os
 from collections import Counter
+from contextlib import nullcontext
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx
@@ -87,6 +89,61 @@ def test_schedule_balances_groups_and_swaps_playoff_sides(size, expected_games):
     assert all(row.elo == 1500 for row in bracket.ratings())
 
 
+def test_multi_map_schedule_mirrors_groups_and_finishes_full_series(tmp_path):
+    maps = ("sabre_range", "bean_island")
+    config = tournament.TournamentConfig(size=4, models=MODELS[:4], seed=42, maps=maps)
+    bracket = tournament.Tournament.create(config, tournament.PlaySettings())
+    group_games = tuple(bracket.games)
+    assert len(group_games) == 24
+    assert bracket.game_count == 40
+    pairs = Counter((game.map, game.slot_1, game.slot_2) for game in group_games)
+    assert len(pairs) == 24 and set(pairs.values()) == {1}
+    assert all(pairs[map_id, blue, red] == 1 for map_id, red, blue in pairs)
+    for game in group_games:
+        score(game, "draw")
+    bracket.advance()
+    series = bracket.games[24:28]
+    assert tuple(game.map for game in series) == (
+        "sabre_range",
+        "sabre_range",
+        "bean_island",
+        "bean_island",
+    )
+    for game in series[:2]:
+        score(game, "draw")
+    assert bracket.series_standings()[series[0].pairing].winner is None
+
+    tournament.write_report(tmp_path, bracket)
+    resumed = tournament.read_report(tmp_path)
+    assert resumed.games == bracket.games and resumed.game_count == 40
+    while not resumed.completed:
+        for game in resumed.games:
+            if game.result is None:
+                score(game, "draw")
+        resumed.advance()
+    assert len(resumed.games) == 40
+    assert all(item.decided_by_seed for item in resumed.series_standings().values())
+
+
+@pytest.mark.anyio
+async def test_execute_passes_the_scheduled_map_to_play(tmp_path, monkeypatch):
+    config = tournament.TournamentConfig(
+        size=4, models=MODELS[:4], maps=("sabre_range", "bean_island")
+    )
+    bracket = tournament.Tournament.create(config, tournament.PlaySettings())
+    game = next(game for game in bracket.games if game.map == "bean_island")
+    launch = AsyncMock()
+
+    async def run_one(directory, tournament, play_game, stop):
+        await play_game(game, directory / "trial", None, None, None)
+
+    monkeypatch.setattr(tournament, "run_tournament", run_one)
+    monkeypatch.setattr(play, "run", launch)
+    monkeypatch.setattr(play, "stop_on_signals", lambda _stop: nullcontext())
+    await tournament.execute(SimpleNamespace(open_browser=False), tmp_path, bracket)
+    assert launch.await_args.kwargs["config"].map_id == game.map
+
+
 def test_group_head_to_head_breaks_tie_before_draw_order():
     a, b, c, d = MODELS[:4]
 
@@ -145,6 +202,9 @@ def test_playoff_series_counts_each_model_across_the_slot_swap():
         {"models": (MODELS[0],) * 4},
         {"models": (*MODELS[:3], "unqualified")},
         {"map": "four_corners"},
+        {"maps": ("sabre_range",)},
+        {"maps": ("sabre_range", "sabre_range")},
+        {"maps": ("sabre_range", "four_corners")},
         {"co": "invalid"},
         {"co_1": "andy", "co_2": "max"},
         {"day_limit": 4},

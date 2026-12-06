@@ -64,6 +64,7 @@ class TournamentConfig(TournamentModel):
         default_factory=lambda: secrets.randbits(63)
     )
     map: MapId = "sabre_range"
+    maps: tuple[MapId, ...] = ()
     co: CoId = "andy"
     day_limit: Annotated[int, Field(strict=True, ge=5, le=99)] = 30
 
@@ -71,13 +72,15 @@ class TournamentConfig(TournamentModel):
     def validate_roster(self) -> TournamentConfig:
         if len(self.models) != self.size or len(set(self.models)) != self.size:
             raise ValueError("Provide exactly size distinct Pi provider/model identifiers")
-        if MAPS_BY_ID[self.map].player_count != 2:
-            raise ValueError("Tournament map must support exactly two players")
+        if self.maps and (len(self.maps) < 2 or len(set(self.maps)) != len(self.maps)):
+            raise ValueError("Provide at least two distinct maps for a multi-map tournament")
+        if any(MAPS_BY_ID[map_id].player_count != 2 for map_id in self.maps or (self.map,)):
+            raise ValueError("Tournament maps must support exactly two players")
         return self
 
     def match_configuration(self) -> MatchConfiguration:
         data = VERIFIED_CONFIGURATION.model_dump(mode="json")
-        data["map_id"] = self.map
+        data["map_id"] = self.maps[0] if self.maps else self.map
         for player in data["players"]:
             player["co_id"] = self.co
         data["rules"]["day_limit"] = self.day_limit
@@ -136,6 +139,7 @@ class Game(TournamentModel):
     pairing: str
     slot_1: str
     slot_2: str
+    map: MapId | None = None
     attempts: list[Attempt] = Field(default_factory=list)
     result: GameResult | None = None
 
@@ -190,6 +194,13 @@ class Tournament(TournamentModel):
     def completed(self) -> bool:
         return self.status == "completed"
 
+    @property
+    def game_count(self) -> int:
+        original = GAME_COUNTS[self.config.size]
+        if self.config.maps:
+            return len(self.config.maps) * (original + len(self.groups) * len(GROUP_PAIRINGS))
+        return original
+
     def inference_costs(self) -> TournamentCosts:
         costs = TournamentCosts(
             total=InferenceCost(),
@@ -225,16 +236,17 @@ class Tournament(TournamentModel):
             chr(ord("A") + chunk // 4): tuple(entrants[chunk : chunk + 4])
             for chunk in range(0, config.size, 4)
         }
-        games = [
-            Game(
-                id=f"group-{group.lower()}-{number}",
-                pairing=group,
-                slot_1=members[a],
-                slot_2=members[b],
-            )
+        pairings = (
+            (f"group-{group.lower()}-{number}", group, members[a], members[b])
             for group, members in groups.items()
             for number, (a, b) in enumerate(GROUP_PAIRINGS, 1)
-        ]
+        )
+        games = []
+        for name, group, first, second in pairings:
+            if config.maps:
+                games.extend(mirrored_games(name, group, first, second, config.maps))
+            else:
+                games.append(Game(id=name, pairing=group, slot_1=first, slot_2=second))
         return cls(
             config=config,
             match_configuration=config.match_configuration(),
@@ -267,12 +279,7 @@ class Tournament(TournamentModel):
         return {name: rank_series(name, games, seeds) for name, games in pairs.items()}
 
     def schedule_series(self, name: str, first: str, second: str) -> None:
-        self.games.extend(
-            (
-                Game(id=f"{name}-1", pairing=name, slot_1=first, slot_2=second),
-                Game(id=f"{name}-2", pairing=name, slot_1=second, slot_2=first),
-            )
-        )
+        self.games.extend(mirrored_games(name, name, first, second, self.config.maps))
 
     def advance(self) -> None:
         """Schedule the next complete round once the current round has settled."""
@@ -329,6 +336,19 @@ class Tournament(TournamentModel):
         return sorted(ratings.values(), key=lambda row: (-row.elo, row.model))
 
 
+def mirrored_games(
+    name: str, pairing: str, first: str, second: str, maps: tuple[MapId, ...]
+) -> list[Game]:
+    venues: tuple[MapId | None, ...] = maps or (None,)
+    seats = ((first, second), (second, first))
+    return [
+        Game(id=f"{name}-{number}", pairing=pairing, slot_1=red, slot_2=blue, map=map_id)
+        for number, (map_id, (red, blue)) in enumerate(
+            ((map_id, pair) for map_id in venues for pair in seats), 1
+        )
+    ]
+
+
 def game_score(game: Game, model: str) -> float:
     assert game.result is not None
     if game.result.outcome == "draw":
@@ -374,7 +394,7 @@ def rank_series(name: str, games: list[Game], seeds: dict[str, int]) -> SeriesSt
     score = sum(game_score(game, first) for game in completed)
     other_score = len(completed) - score
     series = SeriesStanding(id=name, models=(first, second), score=(score, other_score))
-    if len(completed) == 2:
+    if len(completed) == len(games):
         series.decided_by_seed = score == other_score
         first_wins = seeds[first] < seeds[second] if series.decided_by_seed else score > other_score
         series.winner, series.loser = (first, second) if first_wins else (second, first)
@@ -435,7 +455,7 @@ def podium(series: dict[str, SeriesStanding]) -> dict[str, str]:
 
 def show_status(tournament: Tournament) -> None:
     count = sum(game.result is not None for game in tournament.games)
-    print(f"Tournament {tournament.status} · {count}/{GAME_COUNTS[tournament.config.size]} games")
+    print(f"Tournament {tournament.status} · {count}/{tournament.game_count} games")
     for group, rows in tournament.group_standings().items():
         standings = ", ".join(f"{row.model} ({row.points} pts)" for row in rows)
         print(f"Group {group} · {standings}")
@@ -506,9 +526,10 @@ async def run_tournament(
         game.attempts.append(pending)
         write_report(directory, tournament)
         number = sum(item.result is not None for item in tournament.games) + 1
-        total = GAME_COUNTS[tournament.config.size]
+        total = tournament.game_count
         print(
-            f"Game {number}/{total} · {game.id} · slot 1 {game.slot_1} vs. slot 2 {game.slot_2}",
+            f"Game {number}/{total} · {game.id} · {game.map or tournament.match_configuration.map_id} · "
+            f"slot 1 {game.slot_1} vs. slot 2 {game.slot_2}",
             flush=True,
         )
 
@@ -624,9 +645,14 @@ async def execute(args: argparse.Namespace, directory: Path, tournament: Tournam
                 }
             )
         )
+        game_config = (
+            validate_configuration(config.model_copy(update={"map_id": game.map}))
+            if game.map is not None
+            else config
+        )
         await play.run(
             match_args,
-            config=config,
+            config=game_config,
             stop=stop,
             on_ready=ready,
             on_result=lambda state: record(GameResult.from_match(state)),

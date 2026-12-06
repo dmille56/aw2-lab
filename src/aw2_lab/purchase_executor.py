@@ -21,13 +21,9 @@ from aw2_lab.match_observation import (
     MatchObservation,
     MatchObservationTracker,
 )
-from aw2_lab.production_rules import PRODUCTION_BY_TERRAIN, PRODUCTION_FACILITIES
+from aw2_lab.production_rules import PRODUCTION_BY_TERRAIN, PRODUCTION_UNIT_TYPES
 from aw2_lab.state_model import ValueStatus
 from aw2_lab.ui_state import MenuFamily
-
-_PURCHASABLE_UNIT_TYPES = frozenset(
-    unit_type for facility in PRODUCTION_FACILITIES for unit_type in facility.unit_types
-)
 
 
 def _normalize_unit_name(value: str) -> str:
@@ -35,11 +31,15 @@ def _normalize_unit_name(value: str) -> str:
 
 
 _UNIT_TYPE_BY_NAME = {
-    _normalize_unit_name(profile.name): unit_type
-    for unit_type, profile in UNIT_PROFILES.items()
-    if unit_type in _PURCHASABLE_UNIT_TYPES
+    _normalize_unit_name(UNIT_PROFILES[unit_type].name): unit_type
+    for unit_type in PRODUCTION_UNIT_TYPES
 }
 _UNIT_TYPE_BY_NAME["mdtank"] = 3
+
+
+def purchase_unit_type(name: str) -> int | None:
+    """Resolve a name using the aliases accepted by purchase commands."""
+    return _UNIT_TYPE_BY_NAME.get(_normalize_unit_name(name))
 
 
 @dataclass(slots=True)
@@ -66,7 +66,7 @@ class PurchaseActionExecutor:
                 ErrorCode.OBSERVATION_UNAVAILABLE,
                 "Purchase requires a ready, identified player-turn observation",
             )
-        unit_type = _UNIT_TYPE_BY_NAME.get(_normalize_unit_name(action.unit_type))
+        unit_type = purchase_unit_type(action.unit_type)
         if unit_type is None:
             raise CommandRejected(
                 ErrorCode.INVALID_REQUEST,

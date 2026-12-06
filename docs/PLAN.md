@@ -304,12 +304,13 @@ and credential handling. Track this deferred investigation in
   AI seats. Verify that recovery after an interruption during a command preserves
   committed moves and prevents duplicate execution. See
   [Resume a match](../README.md#resume-a-match).
-- [ ] Build a repeatable AI tactical benchmark suite. Extend the checkpoint
+- [x] Build a repeatable AI tactical benchmark suite. Extend the checkpoint
   benchmarks with missed captures, poor purchases, and attacks without support
   from recorded matches. Compare prompt and tool variants from the same positions
   with a fixed opponent reply policy. Record board outcomes, turn completion,
   rejected commands, latency, and inference cost. For broader tournament
-  comparisons, use multiple maps and swap sides in group-stage games.
+  comparisons, use multiple maps and swap sides in group-stage games. See
+  [Compare AI tactics from saved positions](../README.md#compare-ai-tactics-from-saved-positions).
 
 ## Validation and research uncertainties
 

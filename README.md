@@ -133,6 +133,40 @@ the saved run untouched. Use `--no-browser` to print the private link or
 `--client-dist` to select a current browser build. Press Ctrl-C to close the
 viewer.
 
+## Compare AI tactics from saved positions
+
+The tactical benchmark covers missed captures, a poor purchase, and an
+unsupported attack from the recorded December 1 Little Island match. It
+uses the existing private `aw2-lab play` run with match ID
+`2ae079ad-39c1-48c2-8412-ccd753678777`. Pass `--source-run` if the run is stored
+outside the default play directory. `list` and `plan` make no model calls.
+
+```sh
+aw2-lab benchmark list
+aw2-lab benchmark plan --case missed-captures
+aw2-lab benchmark run --case missed-captures --repeats 1 \
+  --model provider/model --run-dir /path/to/new-benchmark
+```
+
+With `AW2_ROM_PATH` and compatible mGBA configured, `run` uses your Pi model
+account. Each case compares three variants from the same checkpoint. The
+baseline uses the current prompt and compact tools. The prompt variant adds
+case-specific guidance, and the tool variant switches to the standard profile.
+Use `--prompt-file` to supply different guidance or `--profile standard` to
+reverse the tool comparison. The default is two repeats per variant. Omit
+`--case` to run all three cases, or repeat `--model` to compare more than one
+model under the same conditions. This uses eighteen model turns per model with
+the default cases and repeats.
+
+Each trial plays one AI turn followed by the recorded opponent turn. Commands
+that the changed board makes illegal are recorded and skipped. `plan.json`
+captures the checkpoint hashes, variants, and reply sequence. `results.jsonl`
+records each trial’s voluntary turn completion, rejected and rolled-back
+commands, latency, available inference cost, and board outcomes before and
+after the reply. Compare target capture points and ownership for missed
+captures, air-only spending for the purchase case, and the change in original
+unit value after the reply for the unsupported attack.
+
 ## Run an AI model tournament
 
 Create a TOML file with the exact number of distinct Pi `provider/model` IDs
@@ -170,6 +204,12 @@ qualify in the smallest preset. In the larger presets, the top two in each
 group qualify. Playoff pairings play two games with swapped sides, including
 the final and bronze match. Tied series go to the higher seed, ordered by
 group finish, group points, group wins, then draw order.
+
+For broader comparisons, set `maps = ["sabre_range", "bean_island"]` in place
+of `map`. Every group pairing and playoff series then plays both seat
+assignments on each map. Reports record the map per game and preserve the
+schedule on resume. With two maps, the 4-, 8-, and 16-model presets schedule
+40, 64, and 128 games respectively.
 
 Each model starts at 1500 Elo for the tournament. Verified AW2 games update
 Elo with K=32, using a score of 1, ½, or 0 for a win, draw, or loss. Seed-based

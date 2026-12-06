@@ -424,6 +424,7 @@ async def ai_player(
     render_initial_brief: Callable[[StateResponse, TurnBrief], str] | None = None,
     on_ai_cost: Callable[[PlayerSlot, InferenceCost], None] | None = None,
     host_root: Path | None = None,
+    prompt_suffix: str = "",
 ) -> None:
     if attempts < 1:
         raise ValueError("AI turn attempts must be at least 1")
@@ -431,6 +432,8 @@ async def ai_player(
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     host_directory = host_root / slot.value if host_root is not None else directory
     prompt = files("aw2_lab").joinpath("ai_prompt.md").read_text()
+    if prompt_suffix:
+        prompt += "\n\n" + prompt_suffix
     host_command, env = prepare_pi(
         host_directory,
         url=base_url + "/mcp/",
