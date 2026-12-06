@@ -10039,6 +10039,66 @@
         "title": "RecoverMapCursorAction",
         "type": "object"
       },
+      "ReplayThinking": {
+        "additionalProperties": false,
+        "properties": {
+          "assistant_blocks": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Assistant Blocks",
+            "type": "array"
+          },
+          "assistant_truncated": {
+            "default": false,
+            "title": "Assistant Truncated",
+            "type": "boolean"
+          },
+          "blocks": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "contract_version": {
+            "const": 1,
+            "default": 1,
+            "title": "Contract Version",
+            "type": "integer"
+          },
+          "log_truncated": {
+            "default": false,
+            "title": "Log Truncated",
+            "type": "boolean"
+          },
+          "thinking_truncated": {
+            "default": false,
+            "title": "Thinking Truncated",
+            "type": "boolean"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "unavailable": {
+            "default": false,
+            "title": "Unavailable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "contract_version",
+          "blocks",
+          "truncated",
+          "unavailable"
+        ],
+        "title": "ReplayThinking",
+        "type": "object"
+      },
       "Request": {
         "additionalProperties": false,
         "properties": {

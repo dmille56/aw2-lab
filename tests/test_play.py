@@ -75,7 +75,8 @@ def test_ai_log_summary_reports_mcp_status_and_details_are_opt_in():
         {
             "type": "message_end",
             "message": {
-                "content": [{"type": "thinking", "thinking": "\x1b[31mRoute\nplayer-secret"}]
+                "role": "assistant",
+                "content": [{"type": "thinking", "thinking": "\x1b[31mRoute\nplayer-secret"}],
             },
         }
     ).encode()
@@ -95,6 +96,29 @@ def test_ai_log_summary_reports_mcp_status_and_details_are_opt_in():
         "Thinking: [31mRoute [redacted]"
     ]
     assert list(render_pi_event(b"Pi stderr\n", "details")) == []
+
+
+def test_ai_log_shows_only_completed_assistant_text_in_details():
+    message = {
+        "role": "assistant",
+        "content": [
+            {"type": "text", "text": "Holding\nplayer-secret"},
+            {"type": "text", "text": " "},
+            {"type": "text", "text": "x" * 1201},
+        ],
+    }
+
+    def event(kind, role="assistant"):
+        return json.dumps({"type": kind, "message": {**message, "role": role}}).encode()
+
+    assert list(render_pi_event(event("message_end"), "details", token="player-secret")) == [
+        "Assistant: Holding [redacted]",
+        "Assistant: " + "x" * 1200 + "…",
+    ]
+    assert list(render_pi_event(event("message_end"), "summary")) == []
+    assert list(render_pi_event(event("message_update"), "details")) == []
+    assert list(render_pi_event(event("message_end", "toolResult"), "details")) == []
+    assert list(render_pi_event(event("message_end", "user"), "details")) == []
 
 
 @pytest.mark.anyio
@@ -139,7 +163,10 @@ async def test_ai_log_times_thinking_and_same_name_tools_across_attempts(
         "type": "message_end",
         "message": {
             "role": "assistant",
-            "content": [{"type": "thinking", "thinking": "Check the board"}],
+            "content": [
+                {"type": "thinking", "thinking": "Check the board"},
+                {"type": "text", "text": "Checking the board."},
+            ],
         },
     }
     call = {"type": "tool_execution_start", "toolName": "get_state"}
@@ -210,6 +237,7 @@ async def test_ai_log_times_thinking_and_same_name_tools_across_attempts(
 
     assert lines == [
         "[Attempt 1] Thinking: Check the board [1.00s]",
+        "[Attempt 1] Assistant: Checking the board. [1.00s]",
         "[Attempt 1] Calling get state",
         "[Attempt 1] Calling get state",
         "[Attempt 1] Get state returned [2.00s]",

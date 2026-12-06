@@ -1,4 +1,4 @@
-"""Find provider-exposed thinking in the private Pi logs of a saved match."""
+"""Read assistant text and thinking from the private Pi logs of a saved match."""
 
 import json
 import re
@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
+
+from pydantic import ConfigDict
 
 from aw2_lab.match_contract import ContractModel, PlayerSlot
 
@@ -19,9 +21,17 @@ _TEXT_LIMIT = 64 * 1024
 
 
 class ReplayThinking(ContractModel):
+    model_config = ConfigDict(
+        json_schema_extra={"required": ["contract_version", "blocks", "truncated", "unavailable"]}
+    )
+
     blocks: tuple[str, ...] = ()
     truncated: bool = False
     unavailable: bool = False
+    assistant_blocks: tuple[str, ...] = ()
+    assistant_truncated: bool = False
+    thinking_truncated: bool = False
+    log_truncated: bool = False
 
 
 def _read_prefix(path: Path, limit: int) -> tuple[bytes, bool]:
@@ -100,13 +110,6 @@ def _run_credentials(root: Path) -> tuple[str, ...]:
     return tuple(sorted(credentials - {""}, key=len, reverse=True))
 
 
-def _thinking_text(blocks: list[dict[str, Any]]) -> Iterator[str]:
-    for block in blocks:
-        text = block.get("thinking")
-        if block.get("type") == "thinking" and isinstance(text, str) and text.strip():
-            yield text
-
-
 def _result_command_id(event: dict[str, Any]) -> object:
     body = event.get("result")
     # Pi may wrap the MCP result in its own structured content.
@@ -120,10 +123,10 @@ def _result_command_id(event: dict[str, Any]) -> object:
     return body.get("command_id")
 
 
-def _action_thinking(
+def _action_blocks(
     events: Iterator[dict[str, Any]], command_id: UUID, action_kind: str
-) -> Iterator[str]:
-    pending: dict[str, tuple[str, tuple[str, ...]]] = {}
+) -> Iterator[dict[str, Any]]:
+    pending: dict[str, tuple[str, list[dict[str, Any]]]] = {}
     for event in events:
         if event.get("type") == "session":
             pending.clear()  # A restarted host can reuse tool-call IDs.
@@ -137,7 +140,7 @@ def _action_thinking(
                 and isinstance(tool, str)
                 and tool.removeprefix("mcp__aw2__") in {"play_action", action_kind}
             ):
-                pending[call_id] = (tool, tuple(_thinking_text(blocks)))
+                pending[call_id] = (tool, blocks)
         call_id = event.get("toolCallId")
         if event.get("type") != "tool_execution_end" or not isinstance(call_id, str):
             continue
@@ -172,34 +175,46 @@ class ReplayThinkingLogs:
     ) -> ReplayThinking:
         path = self.paths[revision]
         try:
-            data, truncated = _read_prefix(path, _LOG_BYTES)
+            data, log_truncated = _read_prefix(path, _LOG_BYTES)
         except OSError:
             return ReplayThinking(unavailable=True)
         events = _events(data)
         if _start_revision(events, self.match_id, path.parent.name) != revision:
             return ReplayThinking(unavailable=True)
         credentials = (*_run_credentials(self.root), replay_token)
-        thinking = (
-            _action_thinking(events, *action)
+        blocks = (
+            _action_blocks(events, *action)
             if action is not None
-            else (
-                text
-                for event in events
-                for text in _thinking_text(list(_message_blocks(event, "assistant")))
-            )
+            else (block for event in events for block in _message_blocks(event, "assistant"))
         )
-        blocks = []
-        remaining = _TEXT_LIMIT
-        for text in thinking:
+        excerpts: dict[str, list[str]] = {"thinking": [], "text": []}
+        remaining = dict.fromkeys(excerpts, _TEXT_LIMIT)
+        clipped = dict.fromkeys(excerpts, False)
+        for block in blocks:
+            kind = block.get("type")
+            if kind not in ("thinking", "text"):
+                continue
+            text = block.get(kind)
+            if not isinstance(text, str) or not text.strip():
+                continue
+            if not remaining[kind]:
+                clipped[kind] = True
+                continue
             for credential in credentials:
                 if credential:
                     text = text.replace(credential, "[redacted]")
-            if remaining:
-                blocks.append(text[:remaining])
-            if len(text) > remaining:
-                return ReplayThinking(blocks=tuple(blocks), truncated=True)
-            remaining -= len(text)
-        return ReplayThinking(blocks=tuple(blocks), truncated=truncated)
+            limit = remaining[kind]
+            excerpts[kind].append(text[:limit])
+            clipped[kind] |= len(text) > limit
+            remaining[kind] -= min(len(text), limit)
+        return ReplayThinking(
+            blocks=tuple(excerpts["thinking"]),
+            truncated=log_truncated or clipped["thinking"],
+            assistant_blocks=tuple(excerpts["text"]),
+            assistant_truncated=clipped["text"],
+            thinking_truncated=clipped["thinking"],
+            log_truncated=log_truncated,
+        )
 
 
 def index_thinking_logs(

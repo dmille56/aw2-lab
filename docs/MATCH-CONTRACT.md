@@ -80,6 +80,12 @@ fields require a documented compatibility decision and generated-client schema
 checks. Game-state decoder schema versions and unit-identity metadata versions
 remain separate from this API contract version.
 
+The saved replay thinking endpoints keep contract version 1. The generated
+replay schema accepts older responses without the new assistant text and
+truncation fields. The server still emits the original `truncated` flag for
+older viewers. New viewers use `log_truncated` for the log read limit and
+`thinking_truncated` and `assistant_truncated` for the individual excerpts.
+
 The Pydantic model family covers:
 
 - `Capabilities`, `FixedMatchConfiguration`, `MatchSummary`, and slot status.

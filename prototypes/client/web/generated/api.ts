@@ -8255,6 +8255,50 @@ export interface components {
              */
             kind: "recover_map_cursor";
         };
+        /** ReplayThinking */
+        ReplayThinking: {
+            /**
+             * Assistant Blocks
+             * @default []
+             */
+            assistant_blocks: string[];
+            /**
+             * Assistant Truncated
+             * @default false
+             */
+            assistant_truncated: boolean;
+            /**
+             * Blocks
+             * @default []
+             */
+            blocks: string[];
+            /**
+             * Contract Version
+             * @default 1
+             * @constant
+             */
+            contract_version: 1;
+            /**
+             * Log Truncated
+             * @default false
+             */
+            log_truncated: boolean;
+            /**
+             * Thinking Truncated
+             * @default false
+             */
+            thinking_truncated: boolean;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+            /**
+             * Unavailable
+             * @default false
+             */
+            unavailable: boolean;
+        };
         /** Request */
         Request: {
             /**

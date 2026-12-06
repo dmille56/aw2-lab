@@ -9,6 +9,7 @@ from pydantic.json_schema import JsonSchemaMode, models_json_schema
 
 from aw2_lab import api_contract
 from aw2_lab.match_contract import CommandReceipt, CommandResult
+from aw2_lab.replay_thinking import ReplayThinking
 
 SCHEMA_PATH = Path(__file__).parent / "schemas" / "api-v1.json"
 
@@ -21,7 +22,7 @@ def schema_text() -> str:
         and issubclass(model, BaseModel)
         and model.__module__ == api_contract.__name__
     ]
-    models.extend([CommandReceipt, CommandResult])
+    models.extend([CommandReceipt, CommandResult, ReplayThinking])
     models.sort(key=lambda model: model.__name__)
     modes: tuple[JsonSchemaMode, ...] = ("validation", "serialization")
     _, schema = models_json_schema(

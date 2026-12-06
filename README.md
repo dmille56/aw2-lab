@@ -77,8 +77,9 @@ model activity, tool execution, other Pi time, and the final state checks.
 Concurrent tools count once in the summary. Both log modes show the last
 provider and model ID reported by Pi during the turn, or label the configured
 model when Pi supplies no model identity. Use
-`--ai-log details` to include bounded tool arguments, results, thinking
-durations, and thinking text when the model provider exposes it to Pi.
+`--ai-log details` to include bounded tool arguments, results, assistant text,
+and response durations. The log also shows thinking text when the model provider
+exposes it to Pi.
 Pi event timings are estimates based on when the follower reads the log.
 Model time covers the observed assistant response, including its streamed
 output. Other Pi time includes gaps between events and time spent exiting.
@@ -123,9 +124,10 @@ The browser opens the board viewer with a read-only timeline. Choose a day and
 player in the turn picker, then select an action from that turn. Use Left and
 Right to step by action, or hold Shift to step by turn. The Rejections menu jumps
 to a rejected command and shows its reason and targeted board when saved.
-Open **AI thinking for this action** to see thinking from the response that
-issued the selected command when the saved Pi log links them. **AI thinking
-for this turn** shows all provider-exposed thinking saved for that turn.
+Open **AI log for this action** to see recorded assistant text and thinking
+from the response that issued the selected command when the saved Pi log links
+them. **AI log for this turn** shows recorded assistant text and thinking for
+the selected turn.
 
 Replay reads the saved journal and checkpoints and uses the ROM's lookup
 tables to decode each selected position. It runs without mGBA or Pi and leaves

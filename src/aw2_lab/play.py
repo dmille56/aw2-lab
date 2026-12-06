@@ -219,7 +219,7 @@ def add_runtime_arguments(result: argparse.ArgumentParser, *, resuming: bool = F
         nargs="?",
         const="summary",
         choices=("summary", "details"),
-        help="show a live AI turn log; use details to include tool payloads and available thinking",
+        help="show a live AI turn log; details adds tool payloads, assistant text and thinking",
     )
 
 

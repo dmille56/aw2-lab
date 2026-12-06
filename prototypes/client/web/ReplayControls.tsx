@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import "./ReplayControls.css";
 import { actionLabel } from "./action_labels";
 import type { GameplayAction } from "./command_input";
+import type { components } from "./generated/api";
+import validateReplayThinking from "./generated/validate-replay-thinking.js";
 import { MATCH_ID, validateState, type StateResponse } from "./state";
 
 type ReplayStep = {
@@ -175,23 +177,19 @@ export function useReplay(token: string | null) {
   };
 }
 
-type Thinking = { blocks: string[]; truncated: boolean; unavailable: boolean };
+type ReplayThinking = components["schemas"]["ReplayThinking"];
+type LegacyThinkingFields =
+  "contract_version" | "blocks" | "truncated" | "unavailable";
+type Thinking = Pick<ReplayThinking, LegacyThinkingFields> &
+  Partial<ReplayThinking>;
 
 function validateThinking(value: unknown): Thinking {
-  const data = value as
-    (Partial<Thinking> & { contract_version?: number }) | null;
-  if (
-    data?.contract_version !== 1 ||
-    !Array.isArray(data.blocks) ||
-    !data.blocks.every((block) => typeof block === "string") ||
-    typeof data.truncated !== "boolean" ||
-    typeof data.unavailable !== "boolean"
-  )
-    throw new Error("Invalid saved thinking response.");
-  return data as Thinking;
+  if (!validateReplayThinking(value))
+    throw new Error("Invalid saved AI log response.");
+  return value as Thinking;
 }
 
-function ThinkingPanel({
+function AiLogPanel({
   target,
   scope,
   token,
@@ -232,26 +230,48 @@ function ThinkingPanel({
       className="replay-thinking"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>AI thinking for this {scope}</summary>
+      <summary>AI log for this {scope}</summary>
       {open && (
         <div className="replay-thinking-content" aria-busy={!loaded}>
           {!loaded ? (
-            <p role="status">Loading recorded thinking…</p>
+            <p role="status">Loading recorded AI output…</p>
           ) : !thinking || thinking.unavailable ? (
             <p role="status">The AI log for this {scope} is unavailable.</p>
-          ) : thinking.blocks.length ? (
-            thinking.blocks.map((block, index) => (
-              <pre key={index}>{block}</pre>
-            ))
           ) : (
-            <p role="status">
-              {scope === "action"
-                ? "No recorded thinking was linked to this action."
-                : "No thinking was recorded for this turn."}
-            </p>
-          )}
-          {thinking?.truncated && (
-            <p>The recorded thinking excerpt reached its size limit.</p>
+            <>
+              {thinking.log_truncated && (
+                <p>
+                  The saved AI log reached its read limit. This view may be
+                  incomplete.
+                </p>
+              )}
+              <p>
+                <strong>Assistant text</strong>
+              </p>
+              {thinking.assistant_blocks?.length ? (
+                thinking.assistant_blocks.map((block, index) => (
+                  <pre key={index}>{block}</pre>
+                ))
+              ) : (
+                <p>No assistant text was found for this {scope}.</p>
+              )}
+              {thinking.assistant_truncated && (
+                <p>The assistant text excerpt reached its size limit.</p>
+              )}
+              <p>
+                <strong>Thinking</strong>
+              </p>
+              {thinking.blocks.length ? (
+                thinking.blocks.map((block, index) => (
+                  <pre key={index}>{block}</pre>
+                ))
+              ) : (
+                <p>No thinking was found for this {scope}.</p>
+              )}
+              {(thinking.thinking_truncated ?? thinking.truncated) && (
+                <p>The recorded thinking excerpt reached its size limit.</p>
+              )}
+            </>
           )}
         </div>
       )}
@@ -502,14 +522,14 @@ export function ReplayControls({
       </div>
       {step.error && <p className="replay-rejection">{step.error}</p>}
       {step.action_thinking_id && (
-        <ThinkingPanel
+        <AiLogPanel
           scope="action"
           target={step.action_thinking_id}
           token={replay.token}
         />
       )}
       {steps[turn.start].turn?.has_thinking_log && (
-        <ThinkingPanel
+        <AiLogPanel
           scope="turn"
           target={steps[turn.start].revision}
           token={replay.token}

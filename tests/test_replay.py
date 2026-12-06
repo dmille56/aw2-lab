@@ -178,9 +178,11 @@ def test_replay_thinking_endpoint_matches_the_turn_and_redacts_credentials(memor
         pi_thinking("Duplicate streamed delta", kind="message_update"),
         pi_thinking("Test route\nUse test-player-token", kind="turn_end"),
         pi_thinking("Test route\nUse test-player-token"),
+        pi_message("assistant", [{"type": "text", "text": "Holding\ntest-player-token"}]),
+        pi_message("assistant", [{"type": "text", "text": "Delta"}], kind="message_update"),
         pi_brief("slot_1", 2),
         pi_thinking("Retry uses test-operator-token, ticket and test-replay-token"),
-        pi_message("toolResult", [{"type": "thinking", "thinking": "Unrelated tool result"}]),
+        pi_message("toolResult", [{"type": "text", "text": "Unrelated tool result"}]),
     )
     with path.open("a") as log:
         log.write('{"partial":')
@@ -199,8 +201,10 @@ def test_replay_thinking_endpoint_matches_the_turn_and_redacts_credentials(memor
             "Test route\nUse [redacted]",
             "Retry uses [redacted], [redacted] and [redacted]",
         ]
+        assert response.json()["assistant_blocks"] == ["Holding\n[redacted]"]
         timeline = client.get("/replay/timeline", headers=headers)
         assert "Test route" not in timeline.text
+        assert "Holding" not in timeline.text
         assert client.get("/replay/turns/2/thinking", headers=headers).status_code == 404
         path.unlink()
         assert client.get(url, headers=headers).json()["unavailable"] is True
@@ -227,17 +231,41 @@ def test_thinking_excerpt_is_bounded_and_handles_empty_logs(tmp_path):
     match_id = uuid4()
     write_pi_log(tmp_path, "slot_1", "turn-1.jsonl", pi_brief("slot_1", 1))
     write_pi_log(
-        tmp_path, "slot_1", "turn-2.jsonl", pi_brief("slot_1", 2), pi_thinking("x" * 70_000)
+        tmp_path,
+        "slot_1",
+        "turn-2.jsonl",
+        pi_brief("slot_1", 2),
+        pi_thinking("x" * 70_000),
+        pi_message("assistant", [{"type": "text", "text": "y" * 70_000}]),
     )
     logs = index_thinking_logs(tmp_path, match_id, {1: "slot_1", 2: "slot_1"})
     empty = logs.read(1, replay_token="")
     assert not empty.blocks and not empty.truncated and not empty.unavailable
+    assert not empty.assistant_blocks and not empty.assistant_truncated
     excerpt = logs.read(2, replay_token="")
     assert excerpt.truncated and len(excerpt.blocks[0]) == 64 * 1024
+    assert excerpt.assistant_truncated and len(excerpt.assistant_blocks[0]) == 64 * 1024
+    assert excerpt.thinking_truncated and not excerpt.log_truncated
 
 
-def pi_action_response(text, call_id, tool):
+def test_replay_log_read_limit_is_distinct_from_excerpt_limits(tmp_path, monkeypatch):
+    match_id = uuid4()
+    path = write_pi_log(tmp_path, "slot_1", "turn-1.jsonl", pi_brief("slot_1", 1))
+    monkeypatch.setattr("aw2_lab.replay_thinking._LOG_BYTES", path.stat().st_size + 32)
+    with path.open("a") as log:
+        log.write(json.dumps(pi_message("assistant", [{"type": "text", "text": "Beyond limit"}])))
+        log.write("\n")
+    logs = index_thinking_logs(tmp_path, match_id, {1: "slot_1"})
+    excerpt = logs.read(1, replay_token="")
+    assert excerpt.log_truncated and excerpt.truncated  # Legacy v1 flag.
+    assert not excerpt.thinking_truncated and not excerpt.assistant_truncated
+    assert not excerpt.blocks and not excerpt.assistant_blocks
+
+
+def pi_action_response(text, call_id, tool, *, assistant_text=None):
     event = pi_thinking(text)
+    if assistant_text is not None:
+        event["message"]["content"].append({"type": "text", "text": assistant_text})
     event["message"]["content"].append({"type": "toolCall", "name": tool, "id": call_id})
     return event
 
@@ -274,9 +302,13 @@ def test_action_thinking_uses_exact_tool_and_command_ids_at_a_turn_boundary(memo
         pi_action_result(end_id, "no-message", play),
         pi_action_response("A status check", "status", lookup),
         pi_action_result(end_id, "status", lookup),
-        pi_action_response("End turn with test-player-token", "end", end),
+        pi_action_response(
+            "End turn with test-player-token", "end", end, assistant_text="Ending test-player-token"
+        ),
         pi_action_result(end_id, "end", end, wrapped=False),
-        pi_action_response("Later duplicate of the end turn", "retry", play),
+        pi_action_response(
+            "Later duplicate of the end turn", "retry", play, assistant_text="Retry"
+        ),
         pi_action_result(end_id, "retry", play),
         pi_action_response("Thinking for a rejected command", "reject", play),
         pi_action_result(reject_id, "reject", play),
@@ -293,8 +325,10 @@ def test_action_thinking_uses_exact_tool_and_command_ids_at_a_turn_boundary(memo
         response = client.get(url, headers=headers)
         assert response.headers["cache-control"] == "no-store"
         assert response.json()["blocks"] == ["End turn with [redacted]"]
+        assert response.json()["assistant_blocks"] == ["Ending [redacted]"]
         rejected = client.get(f"/replay/actions/{reject_id}/thinking", headers=headers)
         assert rejected.json()["blocks"] == ["Thinking for a rejected command"]
+        assert rejected.json()["assistant_blocks"] == []
         assert (
             client.get(f"/replay/actions/{wrong_id}/thinking", headers=headers).status_code == 404
         )

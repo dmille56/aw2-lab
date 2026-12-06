@@ -278,7 +278,7 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     - Use =--ai-log= for the summary or =--ai-log details= for tool payloads
       and any thinking text the provider makes available to Pi.
 
-*** TODO Show ordinary assistant text in AI logs and saved-match replay
+*** DONE Show ordinary assistant text in AI logs and saved-match replay
     Display ordinary assistant text output recorded in Pi's private JSONL logs
     in the terminal =--ai-log details= view and in saved-match replay. Associate
     replay text with the correct turn and, when it belongs to a tool action,

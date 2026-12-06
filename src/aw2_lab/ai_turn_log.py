@@ -104,13 +104,19 @@ def _render_event(event: dict[str, Any], mode: LogMode, token: str) -> Iterator[
             yield "  Result: " + _display(json.dumps(detail, ensure_ascii=False), token)
     elif mode == "details" and kind == "message_end":
         message = event.get("message")
-        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            return
+        content = message.get("content")
         if isinstance(content, list):
             for block in content:
-                if isinstance(block, dict) and block.get("type") == "thinking":
-                    thinking = block.get("thinking")
-                    if isinstance(thinking, str) and thinking.strip():
-                        yield "Thinking: " + _display(thinking, token)
+                if not isinstance(block, dict):
+                    continue
+                kind = block.get("type")
+                if kind in ("thinking", "text"):
+                    value = block.get(kind)
+                    if isinstance(value, str) and value.strip():
+                        label = "Thinking" if kind == "thinking" else "Assistant"
+                        yield f"{label}: " + _display(value, token)
 
 
 @dataclass

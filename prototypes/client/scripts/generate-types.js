@@ -20,10 +20,14 @@ const validate = ajv.compile({
   ...schema,
   $ref: "#/components/schemas/StateResponse",
 });
+const replayThinking = ajv.compile(schema.components.schemas.ReplayThinking);
 const outputs = {
   "api.ts": types,
   "validate-state.js": standaloneCode(ajv, validate),
   "validate-state.d.ts":
+    "export default function validate(value: unknown): boolean;\n",
+  "validate-replay-thinking.js": standaloneCode(ajv, replayThinking),
+  "validate-replay-thinking.d.ts":
     "export default function validate(value: unknown): boolean;\n",
 };
 const identity = ajv.compile({
