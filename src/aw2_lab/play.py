@@ -50,7 +50,7 @@ from aw2_lab.local_launch import LocalLaunch
 from aw2_lab.map_catalog import MAPS_BY_ID
 from aw2_lab.match_contract import CO_ID_VALUES, CommandStatus, MatchLifecycle, PlayerSlot
 from aw2_lab.match_events import MatchUpdatedEvent, SnapshotEvent
-from aw2_lab.pi_sandbox import LocalServer, PiSandbox, sandbox_model, sandbox_relay
+from aw2_lab.pi_sandbox import LocalServer, PiSandbox, sandbox_relay
 from aw2_lab.play_resume import (
     HostSettings,
     ResumeError,
@@ -550,7 +550,7 @@ async def ai_player(
                                             sandbox,
                                             mcp_url=base_url + "/mcp/",
                                             token=token,
-                                            model=sandbox_model(model),
+                                            model=model,
                                         )
                                         if sandbox is not None
                                         else nullcontext()
@@ -764,9 +764,8 @@ async def run(
             )
         sandbox = None
         if args.sandbox_pi and executable:
-            for model in models.values():
-                sandbox_model(model)
-            sandbox = PiSandbox.load(executable)
+            sandbox = PiSandbox.load(executable, models.values())
+            await sandbox.check_provider_auth()
             executable = str(sandbox.executable)
         if resumed is None:
             try:

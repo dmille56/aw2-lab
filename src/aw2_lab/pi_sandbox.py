@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import shutil
 import socket
 import subprocess
 import sys
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterable, Iterator
+from compression import zstd
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
@@ -24,10 +27,13 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from aw2_lab.pi_auth import CodexAuth, PiAuthError
+
 SANDBOX_PORT = 43127
 SANDBOX_URL = f"http://127.0.0.1:{SANDBOX_PORT}"
 SANDBOX_WORK = Path("/work")
 OPENAI_RESPONSES = "https://api.openai.com/v1/responses"
+CODEX_RESPONSES = "https://chatgpt.com/backend-api/codex/responses"
 MAX_RELAY_BODY = 16 * 1024 * 1024
 MCP_HEADERS = ("mcp-session-id", "mcp-protocol-version", "last-event-id")
 
@@ -39,10 +45,20 @@ class LocalServer(uvicorn.Server):
         yield
 
 
-def sandbox_model(model: str | None) -> str:
-    if not model or not model.startswith("openai/") or not model.removeprefix("openai/"):
-        raise ValueError("Sandboxed Pi requires an explicit openai/MODEL using the Responses API")
-    return model.removeprefix("openai/")
+def sandbox_model(model: str | None) -> tuple[str, str]:
+    provider, _, name = (model or "").partition("/")
+    if provider not in ("openai", "openai-codex") or not name:
+        raise ValueError("Sandboxed Pi requires an explicit openai/MODEL or openai-codex/MODEL")
+    return provider, name
+
+
+def sandbox_model_config(provider: str) -> dict[str, str]:
+    if provider == "openai":
+        return {"baseUrl": SANDBOX_URL + "/v1"}
+    # Pi extracts an account claim before sending a Codex request. The unsigned
+    # placeholder is only used on loopback. The relay supplies the actual credentials.
+    claims = base64.b64encode(b'{"https://api.openai.com/auth":{"chatgpt_account_id":"aw2-relay"}}')
+    return {"baseUrl": SANDBOX_URL, "apiKey": f"e30.{claims.decode()}.aw2-relay"}
 
 
 @dataclass(frozen=True)
@@ -51,18 +67,24 @@ class PiSandbox:
     executable: Path
     python: Path
     closure: tuple[str, ...]
-    api_key: SecretStr
+    provider_auth: dict[str, SecretStr | CodexAuth]
 
     @classmethod
-    def load(cls, executable: str) -> PiSandbox:
+    def load(cls, executable: str, models: Iterable[str]) -> PiSandbox:
         bubblewrap = shutil.which("bwrap")
         nix_store = shutil.which("nix-store")
         if sys.platform != "linux" or not bubblewrap or not nix_store:
             raise ValueError("Sandboxed Pi requires Linux, Bubblewrap, and Nix")
-        api_key = os.environ.get("OPENAI_API_KEY")
-        if not api_key or any(char.isspace() for char in api_key):
-            raise ValueError("Set OPENAI_API_KEY in the launcher environment for sandboxed Pi")
         pi = Path(executable).resolve(strict=True)
+        providers = {sandbox_model(model)[0] for model in models}
+        provider_auth: dict[str, SecretStr | CodexAuth] = {}
+        if "openai" in providers:
+            api_key = os.environ.get("OPENAI_API_KEY")
+            if not api_key or any(char.isspace() for char in api_key):
+                raise ValueError("Set OPENAI_API_KEY in the launcher environment for sandboxed Pi")
+            provider_auth["openai"] = SecretStr(api_key)
+        if "openai-codex" in providers:
+            provider_auth["openai-codex"] = CodexAuth.load(pi)
         # Use the base interpreter. A development Python wrapper can reference every package.
         python_root = Path(asyncio.__file__).resolve().parents[3]
         python = python_root / "bin" / f"python{sys.version_info.major}.{sys.version_info.minor}"
@@ -84,7 +106,12 @@ class PiSandbox:
         closure = tuple(result.stdout.splitlines())
         if result.returncode or not set(roots).issubset(closure):
             raise ValueError("Cannot resolve the Nix runtime closure for sandboxed Pi")
-        return cls(bubblewrap, pi, python, closure, SecretStr(api_key))
+        return cls(bubblewrap, pi, python, closure, provider_auth)
+
+    async def check_provider_auth(self) -> None:
+        for credential in self.provider_auth.values():
+            if isinstance(credential, CodexAuth):
+                await credential.credential()
 
     def command(self, command: list[str], directory: Path, relay_socket: Path) -> list[str]:
         arguments = [
@@ -132,7 +159,7 @@ class PiSandbox:
             "--chdir",
             str(SANDBOX_WORK),
         ]
-        for name in ("aw2-tool-pacing.js", "mcp.json", "models.json"):
+        for name in ("aw2-tool-pacing.js", "mcp.json", "models.json", "settings.json"):
             arguments.extend(
                 ("--ro-bind", str(directory / "agent" / name), str(SANDBOX_WORK / "agent" / name))
             )
@@ -181,8 +208,13 @@ def provider_body(body: bytearray, model: str) -> bytes | None:
 
 
 def relay_app(
-    client: httpx.AsyncClient, mcp_url: str, token: str, api_key: str, model: str
+    client: httpx.AsyncClient,
+    mcp_url: str,
+    token: str,
+    provider_auth: SecretStr | CodexAuth,
+    model: str,
 ) -> Starlette:
+    is_codex = isinstance(provider_auth, CodexAuth)
     endpoint = urlsplit(mcp_url)
     if (
         endpoint.scheme != "http"
@@ -207,6 +239,7 @@ def relay_app(
             body.extend(chunk)
 
         request_headers: tuple[str, ...] = ("accept", "content-type")
+        codex_headers = {}
         is_mcp = request.scope["path"] == "/mcp/"
         if is_mcp:
             if request.method == "HEAD":
@@ -215,19 +248,51 @@ def relay_app(
             request_headers += MCP_HEADERS
             content = bytes(body)
         else:
-            url, credential = OPENAI_RESPONSES, api_key
             try:
+                encoding = request.headers.get("content-encoding", "identity")
+                if is_codex and encoding == "zstd":
+                    with zstd.ZstdFile(
+                        BytesIO(body), options={zstd.DecompressionParameter.window_log_max: 24}
+                    ) as compressed:
+                        body = bytearray(compressed.read(MAX_RELAY_BODY + 1))
+                    if len(body) > MAX_RELAY_BODY:
+                        return Response(status_code=413)
+                elif encoding != "identity":
+                    return Response(status_code=415)
                 provider_content = provider_body(body, model)
-            except ValueError, RecursionError:
+            except ValueError, RecursionError, EOFError, zstd.ZstdError:
                 return Response(status_code=400)
             if provider_content is None:
                 return Response(status_code=403)
             content = provider_content
+            if isinstance(provider_auth, CodexAuth):
+                url = CODEX_RESPONSES
+                try:
+                    access, account_id = await provider_auth.credential()
+                except OSError, PiAuthError:
+                    return JSONResponse(
+                        {
+                            "error": {
+                                "message": "Codex login unavailable. Recheck Pi's /login openai-codex."
+                            }
+                        },
+                        status_code=401,
+                    )
+                credential = access.get_secret_value()
+                codex_headers = {
+                    "chatgpt-account-id": account_id,
+                    "openai-beta": "responses=experimental",
+                    "originator": "pi",
+                }
+            else:
+                url, credential = OPENAI_RESPONSES, provider_auth.get_secret_value()
 
         headers = {
             name: request.headers[name] for name in request_headers if name in request.headers
         }
-        headers.update(authorization=f"Bearer {credential}", **{"accept-encoding": "identity"})
+        headers.update(
+            codex_headers, authorization=f"Bearer {credential}", **{"accept-encoding": "identity"}
+        )
         try:
             upstream = await client.send(
                 client.build_request(request.method, url, headers=headers, content=content),
@@ -267,7 +332,7 @@ def relay_app(
     app = Starlette(
         routes=[
             Route("/mcp/", forward, methods=["GET", "POST", "DELETE"]),
-            Route("/v1/responses", forward, methods=["POST"]),
+            Route("/codex/responses" if is_codex else "/v1/responses", forward, methods=["POST"]),
         ]
     )
     app.router.redirect_slashes = False
@@ -278,13 +343,14 @@ def relay_app(
 async def sandbox_relay(
     sandbox: PiSandbox, *, mcp_url: str, token: str, model: str
 ) -> AsyncIterator[Path]:
+    provider, model_name = sandbox_model(model)
     # Keep the socket path short even when a saved run is deeply nested.
     with TemporaryDirectory(prefix="aw2-pi-", dir="/tmp") as directory:
         path = Path(directory) / "relay.sock"
         async with httpx.AsyncClient(
             trust_env=False, timeout=httpx.Timeout(30, read=None)
         ) as client:
-            app = relay_app(client, mcp_url, token, sandbox.api_key.get_secret_value(), model)
+            app = relay_app(client, mcp_url, token, sandbox.provider_auth[provider], model_name)
             with socket.socket(socket.AF_UNIX) as listener:
                 listener.bind(str(path))
                 path.chmod(0o600)

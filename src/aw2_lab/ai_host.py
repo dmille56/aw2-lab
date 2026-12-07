@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import UUID
 
 from aw2_lab.match_contract import PlayerSlot
-from aw2_lab.pi_sandbox import SANDBOX_URL, SANDBOX_WORK, sandbox_model
+from aw2_lab.pi_sandbox import SANDBOX_URL, SANDBOX_WORK, sandbox_model, sandbox_model_config
 from aw2_lab.turn_brief import BriefFormat
 
 COMPACT_AI_TOOLS = (
@@ -108,12 +108,13 @@ def prepare_pi(
     command_directory = directory
     command_pacing = pacing.resolve()
     if sandboxed:
-        sandbox_model(model)
+        provider_id, _ = sandbox_model(model)
         server["url"] = SANDBOX_URL + "/mcp/"
         del server["headers"]
         (agent / "models.json").write_text(
-            json.dumps({"providers": {"openai": {"baseUrl": SANDBOX_URL + "/v1"}}}) + "\n"
+            json.dumps({"providers": {provider_id: sandbox_model_config(provider_id)}}) + "\n"
         )
+        (agent / "settings.json").write_text('{"transport":"sse"}\n')
         (directory / "sessions").mkdir(exist_ok=True, mode=0o700)
         environment: dict[str, str] = {}
         command_directory = SANDBOX_WORK

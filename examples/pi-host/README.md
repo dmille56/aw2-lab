@@ -65,9 +65,10 @@ Configuration setup alone does not satisfy the actual model-host acceptance
 task in Milestone 4.
 
 For OS-level isolation, add `--sandbox-pi --model openai/MODEL` to the launcher
-or to `--check`. Supply `OPENAI_API_KEY` to the launcher. Bubblewrap gives this
-host a separate session directory, and the host-side relay supplies both
-credentials. See the [sandbox requirements and policy](../../docs/PI-SANDBOX.md).
+or to `--check`, and supply `OPENAI_API_KEY`. For an existing Codex login, use
+`--model openai-codex/MODEL`. Bubblewrap gives this host a separate session
+directory, and the host-side relay supplies both credentials. See the
+[sandbox requirements and policy](../../docs/PI-SANDBOX.md).
 
 Setup verification (2026-11-08): installed Pi 1.5.0 authenticated and discovered
 `get_state`, `wait_for_turn`, and the rest of the AW2 catalog through the actual

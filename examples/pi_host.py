@@ -28,6 +28,7 @@ async def run_sandboxed(
     *,
     check: bool,
 ) -> int:
+    await sandbox.check_provider_auth()
     async with sandbox_relay(sandbox, mcp_url=url, token=token, model=model) as relay:
         process = await asyncio.create_subprocess_exec(
             *sandbox.command(command, directory, relay), env={}, start_new_session=True
@@ -77,7 +78,9 @@ def main() -> int:
     run_dir = ROOT / ".local" / "aw2-pi" / str(args.match_id) / args.slot
     if args.sandbox_pi:
         try:
-            model = sandbox_model(args.model)
+            sandbox_model(args.model)
+            assert args.model is not None
+            model = args.model
         except ValueError as error:
             parser.error(str(error))
         run_dir /= "sandbox"
@@ -116,7 +119,7 @@ def main() -> int:
         parser.error("token does not identify the assigned match/player slot")
     if args.sandbox_pi:
         try:
-            sandbox = PiSandbox.load(executable)
+            sandbox = PiSandbox.load(executable, [model])
             command[0] = str(sandbox.executable)
             if args.check:
                 command = [command[0], "mcp", "list", "--json"]

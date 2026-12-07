@@ -51,7 +51,7 @@ from aw2_lab.match_contract import (
     MatchLifecycle,
     PlayerSlot,
 )
-from aw2_lab.pi_sandbox import LocalServer, PiSandbox, sandbox_model
+from aw2_lab.pi_sandbox import LocalServer, PiSandbox
 from aw2_lab.replay import open_replay
 from aw2_lab.sdk import AsyncAW2Client, SDKError
 from aw2_lab.state_validation import load_battle_layout
@@ -375,6 +375,8 @@ async def compare(
     *,
     sandbox: PiSandbox | None = None,
 ) -> None:
+    if sandbox is not None:
+        await sandbox.check_provider_auth()
     logging.getLogger("httpx").setLevel(logging.WARNING)
     sequence = 0
     output.mkdir(parents=True, mode=0o700)
@@ -492,9 +494,7 @@ def main(argv: list[str] | None = None) -> None:
             raise BenchmarkError("Pi is required to run the benchmark. Use --pi-bin to select it.")
         sandbox = None
         if args.sandbox_pi:
-            for model in args.model:
-                sandbox_model(model)
-            sandbox = PiSandbox.load(executable)
+            sandbox = PiSandbox.load(executable, args.model)
             executable = str(sandbox.executable)
         candidate = args.prompt_file.expanduser().read_text().strip() if args.prompt_file else None
         if candidate == "":
