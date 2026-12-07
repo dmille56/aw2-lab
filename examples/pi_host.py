@@ -1,6 +1,7 @@
 """Prepare or launch an isolated local Pi host for one AW2 player."""
 
 import argparse
+import asyncio
 import os
 import shutil
 import subprocess
@@ -12,8 +13,31 @@ import httpx
 
 from aw2_lab.ai_host import prepare_pi
 from aw2_lab.match_contract import PlayerSlot
+from aw2_lab.pi_sandbox import PiSandbox, sandbox_model, sandbox_relay
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+async def run_sandboxed(
+    sandbox: PiSandbox,
+    command: list[str],
+    directory: Path,
+    url: str,
+    token: str,
+    model: str,
+    *,
+    check: bool,
+) -> int:
+    async with sandbox_relay(sandbox, mcp_url=url, token=token, model=model) as relay:
+        process = await asyncio.create_subprocess_exec(
+            *sandbox.command(command, directory, relay), env={}, start_new_session=True
+        )
+        try:
+            return await asyncio.wait_for(process.wait(), 120 if check else None)
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
 
 
 def main() -> int:
@@ -24,6 +48,7 @@ def main() -> int:
     parser.add_argument("--url", default="http://127.0.0.1:43127/mcp/")
     parser.add_argument("--model", help="Pi provider/model identifier; otherwise choose in Pi")
     parser.add_argument("--pi-bin", default="pi", help="Pi executable (version 1.5.0 verified)")
+    parser.add_argument("--sandbox-pi", action="store_true", help="isolate Pi with Bubblewrap")
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument(
         "--check", action="store_true", help="Discover MCP tools without a model call"
@@ -50,15 +75,23 @@ def main() -> int:
         parser.error("player token must contain 32–128 non-whitespace characters")
 
     run_dir = ROOT / ".local" / "aw2-pi" / str(args.match_id) / args.slot
+    if args.sandbox_pi:
+        try:
+            model = sandbox_model(args.model)
+        except ValueError as error:
+            parser.error(str(error))
+        run_dir /= "sandbox"
+    mcp_url = f"http://{url.netloc}/mcp/" if args.sandbox_pi else args.url
     command, env = prepare_pi(
         run_dir,
-        url=args.url,
+        url=mcp_url,
         token=token,
         match_id=args.match_id,
         slot=PlayerSlot(args.slot),
         executable=args.pi_bin,
         model=args.model,
         prompt=(ROOT / "examples" / "pi-host" / "system.md").read_text(),
+        sandboxed=args.sandbox_pi,
     )
     if args.prepare_only:
         print(f"Prepared Pi host: {run_dir}")
@@ -68,7 +101,9 @@ def main() -> int:
         parser.error("Pi executable not found; install Pi or pass --pi-bin")
     try:
         identity_url = f"http://{url.netloc}/v1/matches/{args.match_id}/identity"
-        response = httpx.get(identity_url, headers={"Authorization": f"Bearer {token}"}, timeout=10)
+        response = httpx.get(
+            identity_url, headers={"Authorization": f"Bearer {token}"}, timeout=10, trust_env=False
+        )
         response.raise_for_status()
         identity = response.json()
     except httpx.HTTPError, ValueError:
@@ -79,6 +114,17 @@ def main() -> int:
         or identity.get("player_slot") != args.slot
     ):
         parser.error("token does not identify the assigned match/player slot")
+    if args.sandbox_pi:
+        try:
+            sandbox = PiSandbox.load(executable)
+            command[0] = str(sandbox.executable)
+            if args.check:
+                command = [command[0], "mcp", "list", "--json"]
+            return asyncio.run(
+                run_sandboxed(sandbox, command, run_dir, mcp_url, token, model, check=args.check)
+            )
+        except (OSError, ValueError, TimeoutError) as error:
+            parser.error(str(error))
     if args.check:
         return subprocess.run(
             [executable, "mcp", "list", "--json"], cwd=run_dir, env=env, check=False, timeout=120

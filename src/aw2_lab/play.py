@@ -50,6 +50,7 @@ from aw2_lab.local_launch import LocalLaunch
 from aw2_lab.map_catalog import MAPS_BY_ID
 from aw2_lab.match_contract import CO_ID_VALUES, CommandStatus, MatchLifecycle, PlayerSlot
 from aw2_lab.match_events import MatchUpdatedEvent, SnapshotEvent
+from aw2_lab.pi_sandbox import LocalServer, PiSandbox, sandbox_model, sandbox_relay
 from aw2_lab.play_resume import (
     HostSettings,
     ResumeError,
@@ -224,6 +225,12 @@ def add_runtime_arguments(result: argparse.ArgumentParser, *, resuming: bool = F
 
 
 def add_ai_arguments(result: argparse.ArgumentParser, *, resuming: bool = False) -> None:
+    result.add_argument(
+        "--sandbox-pi",
+        action="store_true",
+        default=None if resuming else False,
+        help="isolate Pi with Bubblewrap and relay AW2 MCP and OpenAI Responses traffic",
+    )
     result.add_argument(
         "--ai-mcp-profile",
         choices=("standard", "compact"),
@@ -425,12 +432,15 @@ async def ai_player(
     on_ai_cost: Callable[[PlayerSlot, InferenceCost], None] | None = None,
     host_root: Path | None = None,
     prompt_suffix: str = "",
+    sandbox: PiSandbox | None = None,
 ) -> None:
     if attempts < 1:
         raise ValueError("AI turn attempts must be at least 1")
     directory = run_dir / slot.value
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     host_directory = host_root / slot.value if host_root is not None else directory
+    if sandbox is not None:
+        host_directory /= "sandbox"
     prompt = files("aw2_lab").joinpath("ai_prompt.md").read_text()
     if prompt_suffix:
         prompt += "\n\n" + prompt_suffix
@@ -445,6 +455,7 @@ async def ai_player(
         prompt=prompt,
         thinking=thinking,
         mcp_profile=mcp_profile,
+        sandboxed=sandbox is not None,
     )
     base_command = [
         *host_command,
@@ -530,26 +541,45 @@ async def ai_player(
                             timing=timing,
                             on_cost=report_cost if on_ai_cost is not None else None,
                         ) as attempt_log:
-                            process = None
                             try:
                                 with (
                                     attempt_log.measure_process() if attempt_log else nullcontext()
                                 ):
-                                    process = await asyncio.create_subprocess_exec(
-                                        *base_command,
-                                        instruction,
-                                        env=env,
-                                        cwd=host_directory,
-                                        stdout=output,
-                                        stderr=output,
-                                        start_new_session=True,
-                                    )
-                                    code = await asyncio.wait_for(process.wait(), timeout)
+                                    async with (
+                                        sandbox_relay(
+                                            sandbox,
+                                            mcp_url=base_url + "/mcp/",
+                                            token=token,
+                                            model=sandbox_model(model),
+                                        )
+                                        if sandbox is not None
+                                        else nullcontext()
+                                    ) as relay:
+                                        command = [*base_command, instruction]
+                                        if sandbox is not None:
+                                            assert relay is not None
+                                            command = sandbox.command(
+                                                command, host_directory, relay
+                                            )
+                                        process = None
+                                        try:
+                                            process = await asyncio.create_subprocess_exec(
+                                                *command,
+                                                env=env,
+                                                cwd=host_directory,
+                                                stdin=asyncio.subprocess.DEVNULL
+                                                if sandbox is not None
+                                                else None,
+                                                stdout=output,
+                                                stderr=output,
+                                                start_new_session=True,
+                                            )
+                                            code = await asyncio.wait_for(process.wait(), timeout)
+                                        finally:
+                                            if process is not None:
+                                                await stop_process(process)
                             except TimeoutError:
                                 raise PlayError(f"AI turn timed out; inspect {log}") from None
-                            finally:
-                                if process is not None:
-                                    await stop_process(process)
                     if code:
                         raise PlayError(f"AI host exited with status {code}; inspect {log}")
                     try:
@@ -596,13 +626,6 @@ async def ai_player(
             if budget.limit and budget.completed >= budget.limit:
                 print(f"AI turn limit reached (--max-ai-turns={budget.limit}).", flush=True)
                 stop.set()
-
-
-class LocalServer(uvicorn.Server):
-    @contextmanager
-    def capture_signals(self) -> Iterator[None]:
-        # The supervisor owns signal handling for the server and all AI children.
-        yield
 
 
 async def wait_ready(base_url: str, task: asyncio.Task[None], timeout: float) -> None:
@@ -732,13 +755,19 @@ async def run(
             if (
                 model := getattr(args, f"model_{slot.value[-1]}", None)
                 or args.model
-                or (default_model() if resumed is None else None)
+                or (default_model() if resumed is None and not args.sandbox_pi else None)
             )
         }
         if slots and (not executable or len(models) != len(slots)):
             raise PlayError(
                 "AI requires Pi and an available model for each seat; use --model or --model-N."
             )
+        sandbox = None
+        if args.sandbox_pi and executable:
+            for model in models.values():
+                sandbox_model(model)
+            sandbox = PiSandbox.load(executable)
+            executable = str(sandbox.executable)
         if resumed is None:
             try:
                 root.mkdir(parents=True, mode=0o700)
@@ -755,6 +784,7 @@ async def run(
             models,
             executable,
             stop,
+            sandbox=sandbox,
             on_ready=on_ready,
             on_result=on_result,
             on_ai_cost=on_ai_cost,
@@ -778,6 +808,7 @@ def resume_settings(args: argparse.Namespace, run: SavedPlayRun) -> argparse.Nam
         "emulator_mode": run.manifest.emulator_mode,
         "thinking": args.thinking or (saved.thinking if saved else "medium"),
         "ai_mcp_profile": args.ai_mcp_profile or (saved.ai_mcp_profile if saved else "standard"),
+        "sandbox_pi": bool(args.sandbox_pi or (saved and saved.sandbox_pi)),
         "ai_turn_timeout": args.ai_turn_timeout or (saved.ai_turn_timeout if saved else 600),
         "ai_turn_attempts": args.ai_turn_attempts or (saved.ai_turn_attempts if saved else 3),
     }
@@ -825,6 +856,7 @@ async def _serve_run(
     executable: str | None,
     stop: asyncio.Event,
     *,
+    sandbox: PiSandbox | None = None,
     on_ready: Callable[[UUID], None] | None,
     on_result: Callable[[StateResponse], None] | None,
     on_ai_cost: Callable[[PlayerSlot, InferenceCost], None] | None,
@@ -834,6 +866,7 @@ async def _serve_run(
         models=models,
         thinking=args.thinking,
         ai_mcp_profile=args.ai_mcp_profile,
+        sandbox_pi=sandbox is not None,
         ai_turn_timeout=args.ai_turn_timeout,
         ai_turn_attempts=args.ai_turn_attempts,
     )
@@ -976,6 +1009,7 @@ async def _serve_run(
                         mcp_profile=args.ai_mcp_profile,
                         on_ai_cost=on_ai_cost,
                         host_root=host_root,
+                        sandbox=sandbox,
                     )
                 )
                 task.add_done_callback(host_done)

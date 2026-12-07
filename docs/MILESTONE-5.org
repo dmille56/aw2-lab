@@ -158,9 +158,9 @@ actions must remain distinguishable at the public boundary.
 * Work deferred until milestone completion
 
 Keep aarch64, macOS, Windows, Android, and iOS acceptance deferred until
-Milestone 5 is complete, as requested. Keep the Pi bubblewrap investigation
-deferred until the same point. Both are tracked in
-[[file:MILESTONE-4.org][the Milestone 4 deferred work]].
+Milestone 5 is complete, as requested. The Pi Bubblewrap investigation began
+after the accepted scope was complete and is recorded in the
+[[file:PI-SANDBOX.md][Pi sandbox policy]].
 
 ** IN-PROGRESS Support provisioning save-dependent Versus maps safely
    Use the explicit isolated-save workflow in [[file:COLD-BOOT-RESEARCH.md::*Provision a save copy for a locked Versus map][the cold-boot guide]]. The recorder keeps the writable copy and requested-map verification reports progress/failure without changing the source save. A late write at map confirmation can load the requested map; automate and validate this safely before treating provisioning as complete.

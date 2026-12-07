@@ -51,6 +51,7 @@ from aw2_lab.match_contract import (
     MatchLifecycle,
     PlayerSlot,
 )
+from aw2_lab.pi_sandbox import LocalServer, PiSandbox, sandbox_model
 from aw2_lab.replay import open_replay
 from aw2_lab.sdk import AsyncAW2Client, SDKError
 from aw2_lab.state_validation import load_battle_layout
@@ -217,7 +218,7 @@ async def trial_server(
             operator_secret_file=root / "operator",
             api_base_url=url,
         )
-        server = play.LocalServer(uvicorn.Config(app, access_log=False, log_level="warning"))
+        server = LocalServer(uvicorn.Config(app, access_log=False, log_level="warning"))
         task = asyncio.create_task(server.serve(sockets=[listener]))
         try:
             await play.wait_ready(url, task, 60)
@@ -286,6 +287,8 @@ async def run_trial(
     executable: str,
     rom: Path,
     args: argparse.Namespace,
+    *,
+    sandbox: PiSandbox | None = None,
 ) -> dict[str, object]:
     match_id, token, credentials = prepare_trial(root, scenario)
     slot = scenario.case.actor
@@ -330,6 +333,7 @@ async def run_trial(
                 mcp_profile=variant.profile,
                 prompt_suffix=variant.prompt_suffix,
                 on_ai_cost=record_cost,
+                sandbox=sandbox,
             )
         except (play.PlayError, SDKError) as error:
             failure = str(error).split(";", 1)[0]
@@ -368,6 +372,8 @@ async def compare(
     executable: str,
     rom: Path,
     args: argparse.Namespace,
+    *,
+    sandbox: PiSandbox | None = None,
 ) -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     sequence = 0
@@ -379,6 +385,7 @@ async def compare(
         ).hexdigest(),
         "models": args.model,
         "thinking": args.thinking,
+        "sandbox_pi": sandbox is not None,
         "repeats": args.repeats,
         "timeout_seconds": args.ai_turn_timeout,
         "scenarios": [
@@ -408,7 +415,14 @@ async def compare(
                         sequence += 1
                         name = f"trial-{sequence:03}"
                         result = await run_trial(
-                            output / name, scenario, model, variant, executable, rom, args
+                            output / name,
+                            scenario,
+                            model,
+                            variant,
+                            executable,
+                            rom,
+                            args,
+                            sandbox=sandbox,
                         )
                         row = {
                             "trial": name,
@@ -452,6 +466,7 @@ def parser() -> argparse.ArgumentParser:
     )
     run.add_argument("--ai-turn-timeout", type=play.positive, default=600)
     run.add_argument("--pi-bin", default=os.environ.get("AW2_PI_BIN", "pi"))
+    run.add_argument("--sandbox-pi", action="store_true", help="isolate Pi with Bubblewrap")
     run.add_argument("--mgba-headless")
     run.add_argument("--mgba-windowed")
     return cli
@@ -475,6 +490,12 @@ def main(argv: list[str] | None = None) -> None:
         executable = shutil.which(args.pi_bin)
         if executable is None:
             raise BenchmarkError("Pi is required to run the benchmark. Use --pi-bin to select it.")
+        sandbox = None
+        if args.sandbox_pi:
+            for model in args.model:
+                sandbox_model(model)
+            sandbox = PiSandbox.load(executable)
+            executable = str(sandbox.executable)
         candidate = args.prompt_file.expanduser().read_text().strip() if args.prompt_file else None
         if candidate == "":
             raise BenchmarkError("The candidate prompt file is empty.")
@@ -482,7 +503,13 @@ def main(argv: list[str] | None = None) -> None:
         try:
             asyncio.run(
                 compare(
-                    args.run_dir.expanduser().resolve(), scenarios, candidate, executable, rom, args
+                    args.run_dir.expanduser().resolve(),
+                    scenarios,
+                    candidate,
+                    executable,
+                    rom,
+                    args,
+                    sandbox=sandbox,
                 )
             )
         finally:

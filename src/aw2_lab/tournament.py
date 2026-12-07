@@ -90,6 +90,7 @@ class TournamentConfig(TournamentModel):
 class PlaySettings(TournamentModel):
     thinking: Literal["off", "minimal", "low", "medium", "high", "xhigh", "max"] = "medium"
     ai_mcp_profile: BriefFormat = "standard"
+    sandbox_pi: bool = False
     ai_turn_timeout: Annotated[float, Field(gt=0, lt=86400)] = 600
     ai_turn_attempts: Annotated[int, Field(ge=1)] = 3
     game_timeout: Annotated[float, Field(gt=0, lt=86400)] = 14400

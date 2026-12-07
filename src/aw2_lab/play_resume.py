@@ -33,6 +33,7 @@ class HostSettings(BaseModel):
     models: dict[PlayerSlot, str]
     thinking: Thinking
     ai_mcp_profile: Literal["standard", "compact"]
+    sandbox_pi: bool = False
     ai_turn_timeout: float = Field(gt=0, lt=86400)
     ai_turn_attempts: int = Field(ge=1)
 

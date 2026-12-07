@@ -69,6 +69,14 @@ repeating actions or model calls.
 Add `--ai-mcp-profile compact` to try a smaller set of model-facing MCP tools
 and shorter turn replies. The default profile is `standard`.
 
+Add `--sandbox-pi` to isolate AI seats with Bubblewrap on Linux. The sandboxed
+launcher needs Nix Python, a Nix-installed Pi executable, an OpenAI API key in
+`OPENAI_API_KEY`, and an explicit `--model openai/MODEL` (or per-seat models).
+Use `--pi-bin` to select the packaged Pi binary if your usual `pi` command is a
+wrapper that writes to your home directory. The sandbox uses the OpenAI
+Responses API. Pi subscription logins and other providers are unsupported in
+this mode. See [Pi sandbox policy and verification](docs/PI-SANDBOX.md).
+
 Add `--ai-log` to an AI match to follow tool calls, outcomes, and durations
 in the launcher's terminal. Each event line identifies the AI player, game
 day, turn, and retry attempt. The turn summary splits total elapsed time
@@ -106,6 +114,9 @@ with their saved models and settings. Previous logs and conversations stay in
 the run directory.
 The new server uses a fresh local port. Stop any earlier launcher for that run
 before resuming.
+
+Sandboxed matches retain `--sandbox-pi` when resumed. You can also pass that
+flag when resuming an older AI match to enable it for future launches.
 
 For older AI runs without saved launcher settings, pass `--model` or
 `--model-N` for the AI seats. Older mixed runs also require the original

@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import UUID
 
 from aw2_lab.match_contract import PlayerSlot
+from aw2_lab.pi_sandbox import SANDBOX_URL, SANDBOX_WORK, sandbox_model
 from aw2_lab.turn_brief import BriefFormat
 
 COMPACT_AI_TOOLS = (
@@ -90,6 +91,7 @@ def prepare_pi(
     prompt: str,
     thinking: str | None = None,
     mcp_profile: BriefFormat = "standard",
+    sandboxed: bool = False,
 ) -> tuple[list[str], dict[str, str]]:
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     directory.chmod(0o700)
@@ -97,27 +99,33 @@ def prepare_pi(
     agent.mkdir(exist_ok=True, mode=0o700)
     pacing = agent / "aw2-tool-pacing.js"
     pacing.write_text(_PI_TOOL_PACING)
-    (agent / "mcp.json").write_text(
-        json.dumps(
-            {
-                "mcpServers": {
-                    "aw2": {
-                        "url": url,
-                        "headers": {"Authorization": "Bearer ${AW2_PLAYER_TOKEN}"},
-                        "exposure": "direct",
-                        "description": "Play your assigned AW2 match",
-                    }
-                }
-            }
+    server = {
+        "url": url,
+        "headers": {"Authorization": "Bearer ${AW2_PLAYER_TOKEN}"},
+        "exposure": "direct",
+        "description": "Play your assigned AW2 match",
+    }
+    command_directory = directory
+    command_pacing = pacing.resolve()
+    if sandboxed:
+        sandbox_model(model)
+        server["url"] = SANDBOX_URL + "/mcp/"
+        del server["headers"]
+        (agent / "models.json").write_text(
+            json.dumps({"providers": {"openai": {"baseUrl": SANDBOX_URL + "/v1"}}}) + "\n"
         )
-        + "\n"
-    )
-    provider = Path(os.environ.get("PI_CODING_AGENT_DIR", Path.home() / ".pi/agent"))
-    for name in ("auth.json", "models.json"):
-        source, target = provider / name, agent / name
-        if source.exists() and not target.exists() and not target.is_symlink():
-            target.symlink_to(source.resolve())
-    environment = dict(os.environ, PI_CODING_AGENT_DIR=str(agent), AW2_PLAYER_TOKEN=token)
+        (directory / "sessions").mkdir(exist_ok=True, mode=0o700)
+        environment: dict[str, str] = {}
+        command_directory = SANDBOX_WORK
+        command_pacing = command_directory / "agent" / pacing.name
+    else:
+        provider = Path(os.environ.get("PI_CODING_AGENT_DIR", Path.home() / ".pi/agent"))
+        for name in ("auth.json", "models.json"):
+            source, target = provider / name, agent / name
+            if source.exists() and not target.exists() and not target.is_symlink():
+                target.symlink_to(source.resolve())
+        environment = dict(os.environ, PI_CODING_AGENT_DIR=str(agent), AW2_PLAYER_TOKEN=token)
+    (agent / "mcp.json").write_text(json.dumps({"mcpServers": {"aw2": server}}) + "\n")
     tools = "mcp__aw2__*"
     if mcp_profile == "compact":
         tools = ",".join(f"mcp__aw2__{name}" for name in COMPACT_AI_TOOLS)
@@ -128,7 +136,7 @@ def prepare_pi(
         "--extension",
         "builtin:mcp",
         "--extension",
-        str(pacing.resolve()),
+        str(command_pacing),
         "--no-skills",
         "--no-prompt-templates",
         "--no-context-files",
@@ -137,7 +145,7 @@ def prepare_pi(
         "--tools",
         tools,
         "--session-dir",
-        str(directory / "sessions"),
+        str(command_directory / "sessions"),
         "--system-prompt",
         prompt + f"\nYour match ID is {match_id}. Your player slot is {slot.value}.\n",
     ]

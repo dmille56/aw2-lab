@@ -2721,9 +2721,9 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     =pre-commit run --all-files= to pass. Update evidence/limitations, review,
     and commit the item before starting the next one.
 
-** DEFERRED Investigate bubblewrap sandboxing for the Pi game host after Milestone 5
-   By project decision, revisit only after Milestone 5 is complete. The current
-   launcher restricts model tools but does not provide OS-level isolation.
-   - [ ] Evaluate a minimal filesystem, isolated processes, a clean environment, and private writable session storage for each player.
-   - [ ] Investigate controlled access to the loopback AW2 endpoint and selected model provider, including relays and keeping provider credentials outside the sandbox where practical.
-   - [ ] Verify allowed gameplay/model traffic and denied filesystem/network access before claiming sandbox protection; document the policy, limitations, and runtime requirements.
+** DONE Investigate Bubblewrap sandboxing for the Pi game host after Milestone 5
+   The opt-in Linux/Nix launcher policy and acceptance evidence are recorded in
+   [[file:PI-SANDBOX.md][the Pi sandbox policy]].
+   - [X] Give each player a minimal filesystem, isolated processes, a clean environment, and private writable session storage.
+   - [X] Relay traffic to the local AW2 MCP endpoint and the selected OpenAI Responses model, with both credentials held outside the sandbox.
+   - [X] Verify allowed gameplay/model traffic and denied filesystem/network access. Document the policy, limitations, and runtime requirements.

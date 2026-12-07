@@ -20,6 +20,7 @@
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
       toolNames = [
+        "bubblewrap"
         "lua"
         "pre-commit"
         "mypy"
