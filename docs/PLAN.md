@@ -296,7 +296,7 @@ OpenAI through a relay that holds both credentials outside Pi. The
   journal and checkpoints. Show rejected commands alongside the board revision
   they targeted. Display recorded positions without starting mGBA. See the
   [saved match viewer](../README.md#review-a-saved-match).
-- [ ] Move the replay timeline and controls directly below the board so viewers
+- [x] Move the replay timeline and controls directly below the board so viewers
   see the board first and can step through the match from there.
 - [x] Show recorded AI thinking for the selected replay turn. Read thinking
   exposed by the provider and saved in the private Pi logs, and associate it

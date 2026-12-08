@@ -3,6 +3,7 @@
 
   display: grid;
   gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
   padding: 14px 18px;
 }
 
@@ -18,7 +19,7 @@ main.replay-workspace {
 .replay-workspace .client-settings:not([open]) {
   background: transparent;
   border: 0;
-  margin-block: -8px 2px;
+  margin-block: 0 2px;
   padding: 0 12px;
 }
 

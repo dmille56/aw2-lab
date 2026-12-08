@@ -28,6 +28,7 @@ import {
 export function MapPanel({
   battle,
   animateBoard,
+  loading,
   onBoardWidthChange,
   turnMode = "snapshot",
   finished = false,
@@ -52,6 +53,7 @@ export function MapPanel({
 }: {
   battle: BattleState | null;
   animateBoard?: boolean;
+  loading?: boolean;
   onBoardWidthChange?: (width: number | null) => void;
   turnMode?: BoardTurnMode;
   finished?: boolean;
@@ -202,6 +204,8 @@ export function MapPanel({
     <section
       className="card map-panel"
       aria-label="Map"
+      aria-busy={loading || undefined}
+      data-replay-loading={loading && !!battle ? true : undefined}
       style={{ "--cell": `${size}px` } as CSSProperties}
     >
       <div className="toolbar">

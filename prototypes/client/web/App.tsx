@@ -287,7 +287,6 @@ export function App() {
         </div>
       </header>
       <main className={replay ? "replay-workspace" : undefined}>
-        {replay && <ReplayControls replay={replay} />}
         <details className="card client-settings" open={!snapshot && !replay}>
           <summary>
             {replay ? "Display settings" : "Connection, display, and snapshots"}
@@ -486,15 +485,10 @@ export function App() {
             } as CSSProperties
           }
         >
-          <div
-            className="board-column"
-            aria-busy={replay?.loading || undefined}
-            data-replay-loading={
-              replay?.loading && !!snapshot ? true : undefined
-            }
-          >
+          <div className="board-column">
             <MapPanel
               animateBoard={animateBoard}
+              loading={replay?.loading}
               onBoardWidthChange={setBoardWidth}
               turnMode={
                 view.connected ? "live" : snapshot ? "snapshot" : "unavailable"
@@ -585,6 +579,7 @@ export function App() {
               empty={empty}
               yourSlot={yourSlot}
             />
+            {replay && <ReplayControls replay={replay} />}
             <ActionProgress view={view} />
             {showBoardRecovery && (
               <section className="card" aria-label="Gameplay recovery">

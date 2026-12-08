@@ -81,6 +81,66 @@ test.afterEach(async ({ page }) => {
     await page.locator("#disconnect").click();
   expect(diagnostics.get(page).errors).toEqual([]);
 });
+test("places the saved-match timeline directly below the map", async ({
+  page,
+}) => {
+  const revision = fixture.summary.revision;
+  const next = structuredClone(fixture);
+  next.summary.revision = revision + 1;
+  next.observation.revision = revision + 1;
+  const steps = [fixture, next].map((state, index) => ({
+    label: index === 0 ? "Opening position" : "Next position",
+    revision: state.summary.revision,
+    has_board: true,
+    turn_boundary: index === 0,
+    status: "committed",
+    action: null,
+    player_slot: null,
+    error: null,
+  }));
+  await page.route("**/replay/timeline", (route) =>
+    route.fulfill({
+      json: {
+        contract_version: 1,
+        match_id: fixture.summary.match_id,
+        steps,
+        warnings: [],
+      },
+    }),
+  );
+  await page.route("**/replay/positions/*", (route) =>
+    route.fulfill({
+      json: route.request().url().endsWith(`/${revision}`) ? fixture : next,
+    }),
+  );
+  await page.goto(`/client/?mode=replay#replay=${token}`);
+
+  const timeline = page.getByRole("region", { name: "Match timeline" });
+  const status = timeline.getByRole("status");
+  await expect(page.locator("#board .tile")).toHaveCount(4);
+  await expect(status).toContainText(`Revision ${revision}`);
+  await expect(status).not.toContainText("Loading board");
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 960 });
+    await expect(page.locator(".map-panel + .replay-panel")).toBeVisible();
+    const map = await page
+      .getByRole("region", { name: "Map", exact: true })
+      .boundingBox();
+    const controls = await timeline.boundingBox();
+    expect(controls.y).toBeGreaterThanOrEqual(map.y + map.height);
+    expect(controls.x).toBeCloseTo(map.x);
+    expect(controls.x + controls.width).toBeLessThanOrEqual(width);
+  }
+
+  await page.getByRole("link", { name: "Skip to match timeline" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(timeline.getByRole("heading")).toBeFocused();
+  await timeline.getByRole("button", { name: "Next action" }).click();
+  await expect(status).toContainText(`Revision ${revision + 1}`);
+  await expect(status).not.toContainText("Loading board");
+  await page.keyboard.press("ArrowLeft");
+  await expect(status).toContainText(`Revision ${revision}`);
+});
 test("keeps turn context visible while connection and match details can be expanded", async ({
   page,
 }) => {
