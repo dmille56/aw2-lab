@@ -12,6 +12,18 @@
   font-weight: 650;
 }
 
+.replay-ai-usage {
+  overflow-wrap: anywhere;
+}
+
+.replay-ai-usage ul {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
 main.replay-workspace {
   padding-block-start: 0;
 }

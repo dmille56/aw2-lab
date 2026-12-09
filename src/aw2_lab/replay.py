@@ -38,7 +38,13 @@ from aw2_lab.match_observation import (
     UnitIdentityObservation,
 )
 from aw2_lab.play import PlayError, bind_local, port_number, validate_client_assets
-from aw2_lab.replay_thinking import ReplayActionSource, ReplayThinkingLogs, index_thinking_logs
+from aw2_lab.replay_thinking import (
+    ReplayActionSource,
+    ReplayAIUsage,
+    ReplayThinkingLogs,
+    index_thinking_logs,
+    read_ai_usage,
+)
 from aw2_lab.state_decoder import decode_snapshot
 from aw2_lab.state_model import ValueStatus
 from aw2_lab.state_validation import BattleLayout, BattleMemorySnapshot, load_battle_layout
@@ -81,6 +87,7 @@ class ReplayTimeline(ContractModel):
     match_id: UUID
     steps: tuple[ReplayStep, ...]
     warnings: tuple[str, ...] = ()
+    ai_usage: ReplayAIUsage | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +110,8 @@ class SavedReplay:
 
 def open_replay(root: Path, layout: BattleLayout) -> SavedReplay:
     try:
-        match_id = UUID(json.loads((root / "match.json").read_text())["match_id"])
+        metadata = json.loads((root / "match.json").read_text())
+        match_id = UUID(metadata["match_id"])
     except (OSError, KeyError, TypeError, ValueError, AttributeError) as error:
         raise ReplayError(
             "Select a saved aw2-lab play run directory containing match.json."
@@ -167,6 +175,7 @@ def open_replay(root: Path, layout: BattleLayout) -> SavedReplay:
         replay,
         timeline=replay.timeline.model_copy(
             update={
+                "ai_usage": read_ai_usage(root, match_id, metadata, turn_slots, current.revision),
                 "steps": tuple(
                     step.model_copy(
                         update={
@@ -179,7 +188,7 @@ def open_replay(root: Path, layout: BattleLayout) -> SavedReplay:
                         }
                     )
                     for step in annotated
-                )
+                ),
             }
         ),
         thinking_logs=logs,

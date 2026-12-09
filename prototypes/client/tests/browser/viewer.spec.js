@@ -105,6 +105,23 @@ test("places the saved-match timeline directly below the map", async ({
         match_id: fixture.summary.match_id,
         steps,
         warnings: [],
+        ai_usage: {
+          estimated_cost: "$0.003000 (partial)",
+          players: [
+            {
+              slot: "slot_1",
+              models: ["provider/first", "provider/second"],
+              configured_model: false,
+              estimated_cost: "$0.003000",
+            },
+            {
+              slot: "slot_2",
+              models: ["provider/configured"],
+              configured_model: true,
+              estimated_cost: null,
+            },
+          ],
+        },
       },
     }),
   );
@@ -117,6 +134,18 @@ test("places the saved-match timeline directly below the map", async ({
 
   const timeline = page.getByRole("region", { name: "Match timeline" });
   const status = timeline.getByRole("status");
+  const usage = page.getByRole("region", {
+    name: "AI models and inference costs",
+  });
+  await expect(usage).toContainText(
+    "Match total (estimated USD) · $0.003000 (partial)",
+  );
+  await expect(usage.getByRole("listitem").first()).toContainText(
+    "provider/first, provider/second",
+  );
+  const secondPlayer = usage.getByRole("listitem").last();
+  await expect(secondPlayer).toContainText("provider/configured (configured)");
+  await expect(secondPlayer).not.toContainText("$");
   await expect(page.locator("#board .tile")).toHaveCount(4);
   await expect(status).toContainText(`Revision ${revision}`);
   await expect(status).not.toContainText("Loading board");

@@ -29,7 +29,48 @@ type Timeline = {
   match_id: string;
   steps: ReplayStep[];
   warnings: string[];
+  ai_usage?: ReplayAIUsage | null;
 };
+
+type ReplayAIUsage = {
+  players: {
+    slot: components["schemas"]["PlayerSlot"];
+    models: string[];
+    configured_model: boolean;
+    estimated_cost: string | null;
+  }[];
+  estimated_cost: string | null;
+};
+
+export function ReplayAIUsagePanel({ usage }: { usage: ReplayAIUsage }) {
+  return (
+    <section
+      className="card replay-ai-usage"
+      aria-labelledby="replay-ai-heading"
+    >
+      <h2 id="replay-ai-heading">AI models and inference costs</h2>
+      {usage.estimated_cost && (
+        <p>Match total (estimated USD) · {usage.estimated_cost}</p>
+      )}
+      <ul>
+        {usage.players.map((player) => (
+          <li key={player.slot}>
+            <strong>Player {player.slot.slice(-1)}</strong>
+            {player.models.length > 0 && (
+              <div>
+                {player.models.join(", ")}
+                {player.configured_model && " (configured)"}
+              </div>
+            )}
+            {player.estimated_cost && (
+              <div>Estimated USD · {player.estimated_cost}</div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 function actionTitle(step: ReplayStep): string {
   if (step.turn?.finished) return "Match result";

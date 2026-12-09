@@ -7,7 +7,11 @@ import {
   type CSSProperties,
 } from "react";
 import { claimLocalLaunch } from "./launch_handoff";
-import { ReplayControls, useReplay } from "./ReplayControls";
+import {
+  ReplayAIUsagePanel,
+  ReplayControls,
+  useReplay,
+} from "./ReplayControls";
 import { TerrainDefense } from "./TerrainDefense";
 import { MapPanel } from "./MapPanel";
 import { PostMatchSummary } from "./PostMatchSummary";
@@ -609,6 +613,9 @@ export function App() {
           </div>
 
           <div className="gameplay-sidebar">
+            {replay?.timeline?.ai_usage && (
+              <ReplayAIUsagePanel usage={replay.timeline.ai_usage} />
+            )}
             <section id="match" className="card" hidden={!snapshot}>
               <h2 id="match-title">
                 {snapshot

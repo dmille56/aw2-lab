@@ -17,7 +17,7 @@ from aw2_lab.checkpoint_store import CheckpointStore
 from aw2_lab.command_journal import JournalEvent, new_journal_entry
 from aw2_lab.match_contract import CommandStatus, ErrorBody, ErrorCode
 from aw2_lab.replay import ReplayError, open_replay
-from aw2_lab.replay_thinking import TURN_BRIEF_MARKER, index_thinking_logs
+from aw2_lab.replay_thinking import TURN_BRIEF_MARKER, index_thinking_logs, read_ai_usage
 
 
 def png_checkpoint(memory, *, oversized=False):
@@ -128,6 +128,7 @@ def test_replay_endpoints_only_serve_authorized_read_only_views(memory, tmp_path
         assert timeline.status_code == 200
         assert timeline.headers["cache-control"] == "no-store"
         assert timeline.json()["steps"][2]["error"] == "Stale revision"
+        assert timeline.json()["ai_usage"] is None
         state = client.get("/replay/positions/1", headers=headers)
         assert state.status_code == 200
         assert state.json()["summary"]["revision"] == 1
@@ -158,6 +159,97 @@ def write_pi_log(root, slot, name, *events):
     path.parent.mkdir(exist_ok=True)
     path.write_text("\n".join(json.dumps(event) for event in events) + "\n")
     return path
+
+
+def assistant_usage(response_id, *, model=None, cost=None, provider_total=False):
+    return {
+        "type": "message_end",
+        "message": {
+            "role": "assistant",
+            "responseId": response_id,
+            "provider": "provider",
+            "model": model,
+            "usage": {"cost": {"total": cost, "totalFromProvider": provider_total}},
+        },
+    }
+
+
+def test_replay_timeline_reports_models_and_partial_costs(memory, tmp_path):
+    saved_run(memory, tmp_path)
+    match_file = tmp_path / "match.json"
+    metadata = json.loads(match_file.read_text())
+    metadata["host_settings"] = {
+        "models": {"slot_1": "provider/fallback", "slot_2": "provider/model-only"}
+    }
+    match_file.write_text(json.dumps(metadata))
+    (tmp_path / "operator").write_text("private-operator")
+    (tmp_path / "index.html").touch()
+    session = {"type": "session", "id": metadata["match_id"]}
+    first = assistant_usage("first", model="one", cost=0.001)
+    write_pi_log(
+        tmp_path,
+        "slot_1",
+        "turn-1.jsonl",
+        session,
+        pi_brief("slot_1", 1),
+        first,
+        first,
+        assistant_usage("missing-price", model="private-operator/replay-token", cost=0),
+    )
+    # A resumed attempt at the same position contributes costs even when
+    # multiple logs prevent choosing one source for the thinking excerpt.
+    write_pi_log(
+        tmp_path,
+        "slot_1",
+        "turn-2.jsonl",
+        session,
+        pi_brief("slot_1", 1),
+        assistant_usage("retry", model="two", cost=0.002),
+    )
+    write_pi_log(
+        tmp_path,
+        "slot_1",
+        "turn-3.jsonl",
+        {"type": "session", "id": str(uuid4())},
+        pi_brief("slot_1", 1),
+        assistant_usage("foreign", model="other-match", cost=5),
+    )
+    app = create_replay_app(open_replay(tmp_path, memory[0]), "replay-token", assets=tmp_path)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        response = client.get("/replay/timeline", headers={"Authorization": "Bearer replay-token"})
+    assert response.status_code == 200
+    usage = response.json()["ai_usage"]
+    assert usage["estimated_cost"] == "$0.003000 (partial)"
+    first_player, second_player = usage["players"]
+    assert first_player["slot"] == "slot_1"
+    assert first_player["models"] == [
+        "provider/one",
+        "provider/[redacted]/[redacted]",
+        "provider/two",
+    ]
+    assert first_player["configured_model"] is False
+    assert first_player["estimated_cost"] == "$0.003000 (partial)"
+    assert second_player["slot"] == "slot_2"
+    assert second_player["models"] == ["provider/model-only"]
+    assert second_player["configured_model"] is True
+    assert second_player["estimated_cost"] is None
+
+
+def test_replay_cost_can_be_reported_without_a_model(tmp_path):
+    match = uuid4()
+    write_pi_log(
+        tmp_path,
+        "slot_2",
+        "turn-1.jsonl",
+        {"type": "session", "id": str(match)},
+        pi_brief("slot_2", 1),
+        assistant_usage("first", cost=0, provider_total=True),
+    )
+    usage = read_ai_usage(tmp_path, match, {}, {1: "slot_2"}, 1)
+    assert usage is not None
+    assert usage.estimated_cost == "$0.000000"
+    assert usage.players[0].estimated_cost == "$0.000000"
+    assert usage.players[0].models == ()
 
 
 def test_replay_thinking_endpoint_matches_the_turn_and_redacts_credentials(memory, tmp_path):

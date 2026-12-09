@@ -301,7 +301,7 @@ OpenAI through a relay that holds both credentials outside Pi. The
 - [x] Show recorded AI thinking for the selected replay turn. Read thinking
   exposed by the provider and saved in the private Pi logs, and associate it
   with the replay turn using the starting board revision and player slot.
-- [ ] Show the AI model used by each player and the estimated USD inference cost
+- [x] Show the AI model used by each player and the estimated USD inference cost
   in the `aw2-lab replay` viewer when recorded. Display model names and costs
   independently as available, and label partial cost totals.
 - [x] Resume an interrupted `aw2-lab play` run. Reopen an existing private run

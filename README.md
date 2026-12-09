@@ -140,6 +140,10 @@ from the response that issued the selected command when the saved Pi log links
 them. **AI log for this turn** shows recorded assistant text and thinking for
 the selected turn.
 
+When available, **AI models and inference costs** shows each AI player's
+reported models (or the saved configured model), estimated USD spending, and
+the match total. Replay labels known costs as partial when data is missing.
+
 Replay reads the saved journal and checkpoints and uses the ROM's lookup
 tables to decode each selected position. It runs without mGBA or Pi and leaves
 the saved run untouched. Use `--no-browser` to print the private link or

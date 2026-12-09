@@ -14,7 +14,7 @@ from aw2_lab.api.client_web import configure_client
 from aw2_lab.api_contract import StateResponse
 from aw2_lab.checkpoint import CheckpointError
 from aw2_lab.replay import ReplayTimeline, SavedReplay
-from aw2_lab.replay_thinking import ReplayThinking
+from aw2_lab.replay_thinking import ReplayThinking, redact_log_text
 
 
 def create_replay_app(
@@ -37,7 +37,20 @@ def create_replay_app(
 
     @app.get("/replay/timeline", dependencies=[Depends(authorize)])
     def timeline() -> ReplayTimeline:
-        return replay.timeline
+        usage = replay.timeline.ai_usage
+        if usage is None:
+            return replay.timeline
+        players = tuple(
+            player.model_copy(
+                update={
+                    "models": tuple(redact_log_text(model, (token,)) for model in player.models)
+                }
+            )
+            for player in usage.players
+        )
+        return replay.timeline.model_copy(
+            update={"ai_usage": usage.model_copy(update={"players": players})}
+        )
 
     @app.get("/replay/turns/{revision}/thinking", dependencies=[Depends(authorize)])
     def thinking(revision: int) -> ReplayThinking:
