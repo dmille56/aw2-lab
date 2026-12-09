@@ -10,22 +10,26 @@ import os
 import random
 import secrets
 import shutil
+import sys
 import tempfile
 import tomllib
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from time import sleep
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from aw2_lab import play
 from aw2_lab.ai_turn_log import InferenceCost
 from aw2_lab.api_contract import VERIFIED_CONFIGURATION, MatchConfiguration, StateResponse
 from aw2_lab.api_validation import validate_configuration
 from aw2_lab.map_catalog import MAPS_BY_ID, MapId
-from aw2_lab.match_contract import CoId, MatchLifecycle, PlayerSlot
+from aw2_lab.match_contract import CoId, CommandStatus, MatchLifecycle, PlayerSlot
+from aw2_lab.match_events import CommandUpdatedEvent, MatchEvent
 from aw2_lab.sdk import SDKError
 from aw2_lab.state_model import VersusOutcome
 from aw2_lab.storage import resolve_storage_root
@@ -42,6 +46,9 @@ GROUP_PAIRINGS = ((0, 1), (2, 3), (0, 2), (1, 3), (3, 0), (1, 2))
 INITIAL_ELO = 1500
 ELO_K = 32
 REPORT_NAME = "tournament.json"
+HEARTBEAT_INTERVAL = 5.0
+HEARTBEAT_STALE_AFTER = 15.0
+WATCH_INTERVAL = 2.0
 
 
 class TournamentError(play.PlayError):
@@ -133,6 +140,29 @@ class Attempt(TournamentModel):
     status: AttemptStatus = "running"
     match_id: UUID | None = None
     costs: dict[PlayerSlot, InferenceCost] | None = None
+    started_at: AwareDatetime | None = None
+    ready_at: AwareDatetime | None = None
+    day: int | None = None
+    active_slot: int | None = Field(default=None, ge=1, le=2)
+    last_action_at: AwareDatetime | None = None
+
+    def observe(self, event: MatchEvent) -> None:
+        if isinstance(event, CommandUpdatedEvent):
+            command = event.payload
+            if (
+                command.status is CommandStatus.COMPLETED
+                and command.resulting_revision is not None
+                and command.resulting_revision > command.accepted_revision
+            ):
+                self.last_action_at = datetime.now(UTC)
+            return
+        observation = event.payload.observation
+        battle = observation.game_state.battle.value if observation else None
+        if battle is not None:
+            self.day = battle.day
+            self.active_slot = (
+                battle.active_player_slot if battle.active_player_slot in (1, 2) else None
+            )
 
 
 class Game(TournamentModel):
@@ -190,6 +220,7 @@ class Tournament(TournamentModel):
     games: list[Game]
     stage: Stage = "groups"
     status: RunStatus = "running"
+    heartbeat_at: AwareDatetime | None = None
 
     @property
     def completed(self) -> bool:
@@ -454,9 +485,51 @@ def podium(series: dict[str, SeriesStanding]) -> dict[str, str]:
     return {}
 
 
-def show_status(tournament: Tournament) -> None:
+def show_live_status(tournament: Tournament) -> None:
     count = sum(game.result is not None for game in tournament.games)
-    print(f"Tournament {tournament.status} · {count}/{tournament.game_count} games")
+    lines = [f"Tournament {tournament.status} · {count}/{tournament.game_count} games"]
+    if tournament.status == "running":
+        now = datetime.now(UTC)
+
+        def age(timestamp: datetime) -> float:
+            return max(0, (now - timestamp).total_seconds())
+
+        def elapsed(timestamp: datetime | None) -> str:
+            return str(timedelta(seconds=int(age(timestamp)))) if timestamp else "unavailable"
+
+        heartbeat = tournament.heartbeat_at
+        if heartbeat is None:
+            lines.append("Runner heartbeat · unavailable")
+        else:
+            freshness = (
+                " · stale (runner may have stopped)"
+                if age(heartbeat) >= HEARTBEAT_STALE_AFTER
+                else ""
+            )
+            lines.append(f"Runner heartbeat · {elapsed(heartbeat)} ago{freshness}")
+
+        game = next((game for game in tournament.games if game.result is None), None)
+        if game and game.attempts and game.attempts[-1].status == "running":
+            attempt = game.attempts[-1]
+            map_id = game.map or tournament.match_configuration.map_id
+            lines.append(f"Active game · {game.id} · {map_id} · {game.slot_1} vs. {game.slot_2}")
+            if attempt.day is not None and attempt.active_slot is not None:
+                turn = game.slot_1 if attempt.active_slot == 1 else game.slot_2
+                lines.append(f"Day {attempt.day} · slot {attempt.active_slot} {turn} to play")
+            else:
+                lines.append("Day and current player · unavailable")
+            lines.append(f"Game elapsed · {elapsed(attempt.started_at)}")
+            last_action = attempt.last_action_at
+            action_time = f"{elapsed(last_action)} ago" if last_action else "none recorded yet"
+            lines.append(f"Last committed action · {action_time}")
+            progress = last_action or attempt.ready_at
+            if progress and age(progress) >= tournament.play_settings.ai_turn_timeout:
+                lines.append("Game progress · no committed action within the AI turn timeout")
+    print("\n".join(lines), flush=True)
+
+
+def show_status(tournament: Tournament) -> None:
+    show_live_status(tournament)
     for group, rows in tournament.group_standings().items():
         standings = ", ".join(f"{row.model} ({row.points} pts)" for row in rows)
         print(f"Group {group} · {standings}")
@@ -476,7 +549,7 @@ def show_status(tournament: Tournament) -> None:
         print(f"  Model {model} · {cost.display()}")
     for game_id, cost in costs.games.items():
         print(f"  Game {game_id} · {cost.display()}")
-    if not count:
+    if not any(game.result is not None for game in tournament.games):
         return
     print("Tournament Elo")
     for place, row in enumerate(tournament.ratings(), 1):
@@ -485,6 +558,21 @@ def show_status(tournament: Tournament) -> None:
             f"{place:>2}. {row.model}  {row.elo:.0f} ({change:+d})"
             f"  {row.wins}W {row.draws}D {row.losses}L"
         )
+
+
+def watch_status(directory: Path) -> None:
+    try:
+        while True:
+            tournament = read_report(directory)
+            if sys.stdout.isatty():
+                print("\033[H\033[2J", end="")
+            if tournament.status != "running":
+                show_status(tournament)
+                return
+            show_live_status(tournament)
+            sleep(WATCH_INTERVAL)
+    except KeyboardInterrupt:
+        return
 
 
 @contextmanager
@@ -504,6 +592,7 @@ PlayGame = Callable[
         Callable[[UUID], None],
         Callable[[GameResult], None],
         Callable[[PlayerSlot, InferenceCost], None],
+        Callable[[MatchEvent], None],
     ],
     Awaitable[None],
 ]
@@ -515,13 +604,18 @@ async def run_tournament(
     if tournament.completed:
         return
     tournament.status = "running"
+    tournament.heartbeat_at = datetime.now(UTC)
     for game in tournament.games:
         for attempt in game.attempts:
             if attempt.status == "running":
                 attempt.status = "interrupted"
 
     async def run_game(game: Game) -> None:
-        pending = Attempt(directory=f"games/{game.id}/attempt-{len(game.attempts) + 1}", costs={})
+        pending = Attempt(
+            directory=f"games/{game.id}/attempt-{len(game.attempts) + 1}",
+            costs={},
+            started_at=datetime.now(UTC),
+        )
         slot_costs = pending.costs
         assert slot_costs is not None
         game.attempts.append(pending)
@@ -536,6 +630,7 @@ async def run_tournament(
 
         def match_ready(match_id: UUID) -> None:
             pending.match_id = match_id
+            pending.ready_at = datetime.now(UTC)
             write_report(directory, tournament)
 
         def record_cost(slot: PlayerSlot, cost: InferenceCost) -> None:
@@ -558,7 +653,12 @@ async def run_tournament(
         try:
             async with asyncio.timeout(tournament.play_settings.game_timeout):
                 await play_game(
-                    game, directory / pending.directory, match_ready, record_result, record_cost
+                    game,
+                    directory / pending.directory,
+                    match_ready,
+                    record_result,
+                    record_cost,
+                    pending.observe,
                 )
             if game.result is None and not stop.is_set():
                 raise TournamentError("Match runner stopped without reporting a result")
@@ -584,11 +684,23 @@ async def run_tournament(
                 print(f"Result · {game.winner or 'draw'}", flush=True)
                 show_status(tournament)
 
-    try:
+    async def run_games() -> None:
         while not stop.is_set() and not tournament.completed:
             game = next(item for item in tournament.games if item.result is None)
             await run_game(game)
+
+    runner = asyncio.create_task(run_games())
+    try:
+        while not runner.done():
+            done, _ = await asyncio.wait((runner,), timeout=HEARTBEAT_INTERVAL)
+            if not done and not tournament.completed:
+                tournament.heartbeat_at = datetime.now(UTC)
+                write_report(directory, tournament)
+        await runner
     finally:
+        if not runner.done():
+            runner.cancel()
+            await asyncio.gather(runner, return_exceptions=True)
         if not tournament.completed:
             tournament.status = "paused"
             write_report(directory, tournament)
@@ -612,6 +724,7 @@ def parser() -> argparse.ArgumentParser:
     resume.add_argument("directory", type=Path)
     status = commands.add_parser("status", help="show the saved tournament report")
     status.add_argument("directory", type=Path)
+    status.add_argument("--watch", action="store_true", help="refresh until paused or completed")
     for command in (run, resume):
         play.add_runtime_arguments(command)
         command.add_argument("--open-browser", action="store_true", help="open each live game")
@@ -629,6 +742,7 @@ async def execute(args: argparse.Namespace, directory: Path, tournament: Tournam
         ready: Callable[[UUID], None],
         record: Callable[[GameResult], None],
         record_cost: Callable[[PlayerSlot, InferenceCost], None],
+        observe: Callable[[MatchEvent], None],
     ) -> None:
         match_args = argparse.Namespace(
             **(
@@ -658,6 +772,7 @@ async def execute(args: argparse.Namespace, directory: Path, tournament: Tournam
             on_ready=ready,
             on_result=lambda state: record(GameResult.from_match(state)),
             on_ai_cost=record_cost,
+            on_match_event=observe,
         )
 
     with play.stop_on_signals(stop):
@@ -676,7 +791,11 @@ def main(argv: list[str] | None = None) -> None:
     old_mask = os.umask(0o077)
     try:
         if args.command == "status":
-            show_status(read_report(args.directory.expanduser()))
+            directory = args.directory.expanduser()
+            if args.watch:
+                watch_status(directory)
+            else:
+                show_status(read_report(directory))
             return
         if args.command == "run":
             with args.config.expanduser().open("rb") as source:

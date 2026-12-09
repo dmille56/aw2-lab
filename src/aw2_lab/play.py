@@ -49,7 +49,7 @@ from aw2_lab.emulator import EmulatorMode, EmulatorSettings
 from aw2_lab.local_launch import LocalLaunch
 from aw2_lab.map_catalog import MAPS_BY_ID
 from aw2_lab.match_contract import CO_ID_VALUES, CommandStatus, MatchLifecycle, PlayerSlot
-from aw2_lab.match_events import MatchUpdatedEvent, SnapshotEvent
+from aw2_lab.match_events import EventSubscription, MatchEvent, MatchUpdatedEvent, SnapshotEvent
 from aw2_lab.pi_sandbox import LocalServer, PiSandbox, sandbox_relay
 from aw2_lab.play_resume import (
     HostSettings,
@@ -672,26 +672,26 @@ def stop_on_signals(stop: asyncio.Event) -> Iterator[None]:
             signal.signal(item, previous[item])
 
 
-async def wait_for_result(base_url: str, operator: str, match_id: UUID) -> StateResponse:
-    async with AsyncAW2Client(base_url, credential=operator) as client:
-        stream = client.events(match_id)
-        try:
-            async for event in stream:
-                if not isinstance(event, (SnapshotEvent, MatchUpdatedEvent)):
-                    continue
-                state = event.payload
-                if state.summary.lifecycle is MatchLifecycle.FINISHED:
-                    return state
-                if state.summary.lifecycle in {
-                    MatchLifecycle.RECOVERY_REQUIRED,
-                    MatchLifecycle.CLOSED,
-                }:
-                    raise PlayError(
-                        f"Match became {state.summary.lifecycle.value} without a result"
-                    )
-        finally:
-            await stream.aclose()
-    raise PlayError("Match event stream ended without a result")
+async def wait_for_result(
+    subscription: EventSubscription,
+    on_match_event: Callable[[MatchEvent], None] | None,
+) -> StateResponse:
+    try:
+        while True:
+            event = (await subscription.next()).event
+            if on_match_event is not None:
+                on_match_event(event)
+            if not isinstance(event, (SnapshotEvent, MatchUpdatedEvent)):
+                continue
+            state = event.payload
+            if state.summary.lifecycle is MatchLifecycle.FINISHED:
+                return state
+            if state.summary.lifecycle in {MatchLifecycle.RECOVERY_REQUIRED, MatchLifecycle.CLOSED}:
+                raise PlayError(f"Match became {state.summary.lifecycle.value} without a result")
+    except StopAsyncIteration:
+        raise PlayError("Match event stream ended without a result") from None
+    finally:
+        subscription.close()
 
 
 async def run(
@@ -702,6 +702,7 @@ async def run(
     on_ready: Callable[[UUID], None] | None = None,
     on_result: Callable[[StateResponse], None] | None = None,
     on_ai_cost: Callable[[PlayerSlot, InferenceCost], None] | None = None,
+    on_match_event: Callable[[MatchEvent], None] | None = None,
 ) -> None:
     if stop is None:
         stop = asyncio.Event()
@@ -713,6 +714,7 @@ async def run(
                 on_ready=on_ready,
                 on_result=on_result,
                 on_ai_cost=on_ai_cost,
+                on_match_event=on_match_event,
             )
         return
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -787,6 +789,7 @@ async def run(
             on_ready=on_ready,
             on_result=on_result,
             on_ai_cost=on_ai_cost,
+            on_match_event=on_match_event,
         )
 
 
@@ -859,6 +862,7 @@ async def _serve_run(
     on_ready: Callable[[UUID], None] | None,
     on_result: Callable[[StateResponse], None] | None,
     on_ai_cost: Callable[[PlayerSlot, InferenceCost], None] | None,
+    on_match_event: Callable[[MatchEvent], None] | None,
 ) -> None:
     host_settings = HostSettings(
         human_slot=args.human_slot,
@@ -988,6 +992,11 @@ async def _serve_run(
                     assert error is not None
                     failure.set_result(error)
 
+            result_task = None
+            if on_result is not None or on_match_event is not None:
+                subscription = await app.state.match_controller.subscribe_events(match_id)
+                result_task = asyncio.create_task(wait_for_result(subscription, on_match_event))
+                tasks.append(result_task)
             for slot, model in models.items():
                 assert executable
                 task = asyncio.create_task(
@@ -1014,17 +1023,14 @@ async def _serve_run(
                 task.add_done_callback(host_done)
                 tasks.append(task)
             waiters = (stop_task, server_task, failure)
-            result_task = None
-            if on_result is not None:
-                result_task = asyncio.create_task(wait_for_result(base_url, operator, match_id))
-                tasks.append(result_task)
             await asyncio.wait(
                 (*waiters, result_task) if result_task is not None else waiters,
                 return_when=asyncio.FIRST_COMPLETED,
             )
             if result_task is not None and result_task.done():
-                assert on_result is not None
-                on_result(result_task.result())
+                result = result_task.result()
+                if on_result is not None:
+                    on_result(result)
                 return
             if (
                 on_result is not None

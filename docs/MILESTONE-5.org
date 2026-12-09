@@ -181,10 +181,11 @@ after the accepted scope was complete and is recorded in the
 
 * Tournament follow-up
 
-** TODO Add live tournament status and stall detection
-   Add =tournament status --watch= with the active matchup, map, AW2 day,
+** DONE Add live tournament status and stall detection
+   Use =tournament status --watch= to see the active matchup, map, AW2 day,
    current player, elapsed time, and time since the last committed action.
-   Track runner heartbeat separately from game progress.
+   A five-second runner heartbeat and separate action timer distinguish a
+   stale runner from a game that has gone an AI turn timeout without progress.
 
 ** TODO Record game and attempt history
    Record attempt duration, outcome, and failure reason. Show the next game

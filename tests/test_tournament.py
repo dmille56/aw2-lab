@@ -5,6 +5,7 @@ import json
 import os
 from collections import Counter
 from contextlib import nullcontext
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -17,12 +18,14 @@ from pydantic import ValidationError
 from aw2_lab import play, tournament
 from aw2_lab.ai_turn_log import InferenceCost
 from aw2_lab.match_contract import (
+    CommandResult,
     CommandStatus,
     EndTurnAction,
     MatchLifecycle,
     PlayerSlot,
     SurrenderAction,
 )
+from aw2_lab.match_events import CommandUpdatedEvent, MatchUpdatedEvent, SnapshotEvent
 from aw2_lab.sdk import AsyncAW2Client
 from aw2_lab.state_model import VersusOutcome, VersusPlayerResult
 
@@ -135,7 +138,7 @@ async def test_execute_passes_the_scheduled_map_to_play(tmp_path, monkeypatch):
     launch = AsyncMock()
 
     async def run_one(directory, tournament, play_game, stop):
-        await play_game(game, directory / "trial", None, None, None)
+        await play_game(game, directory / "trial", None, None, None, None)
 
     monkeypatch.setattr(tournament, "run_tournament", run_one)
     monkeypatch.setattr(play, "run", launch)
@@ -262,7 +265,7 @@ async def test_failure_and_interrupt_resume_only_unscored_games(tmp_path, capsys
     stop = asyncio.Event()
     played = []
 
-    async def play_game(game, directory, ready, record, record_cost):
+    async def play_game(game, directory, ready, record, record_cost, observe):
         match_id = uuid4()
         ready(match_id)
         played.append((game.id, directory.name, match_id))
@@ -321,7 +324,7 @@ async def test_failure_and_interrupt_resume_only_unscored_games(tmp_path, capsys
 async def test_timeout_never_awards_a_game(tmp_path):
     bracket = event(game_timeout=0.01)
 
-    async def stall(game, directory, ready, record, record_cost):
+    async def stall(game, directory, ready, record, record_cost, observe):
         record_cost(PlayerSlot.SLOT_1, InferenceCost(Decimal("0.03"), True, True))
         await asyncio.Event().wait()
 
@@ -332,6 +335,115 @@ async def test_timeout_never_awards_a_game(tmp_path):
     assert paused.games[0].attempts[0].status == "timed_out"
     assert paused.inference_costs().total.display() == "$0.030000 (partial)"
     assert all(row.elo == 1500 for row in paused.ratings())
+
+
+@pytest.mark.anyio
+async def test_heartbeat_keeps_updating_without_committed_actions(tmp_path, monkeypatch):
+    monkeypatch.setattr(tournament, "HEARTBEAT_INTERVAL", 0.01)
+    bracket = event()
+    stop = asyncio.Event()
+    ready_to_stall = asyncio.Event()
+
+    async def play_game(game, directory, ready, record, record_cost, observe):
+        match_id = uuid4()
+        ready(match_id)
+        observe(
+            MatchUpdatedEvent.model_construct(
+                payload=SimpleNamespace(
+                    observation=SimpleNamespace(
+                        game_state=SimpleNamespace(
+                            battle=SimpleNamespace(
+                                value=SimpleNamespace(day=3, active_player_slot=2)
+                            )
+                        )
+                    )
+                )
+            )
+        )
+        command = CommandResult(
+            command_id=uuid4(),
+            request_id=uuid4(),
+            match_id=match_id,
+            status=CommandStatus.COMPLETED,
+            accepted_revision=5,
+            resulting_revision=6,
+        )
+        observe(CommandUpdatedEvent(match_id=match_id, event_id="1", payload=command))
+        last_action = game.attempts[-1].last_action_at
+        assert last_action is not None
+        rolled_back = command.model_copy(update={"status": CommandStatus.ROLLED_BACK})
+        observe(CommandUpdatedEvent(match_id=match_id, event_id="2", payload=rolled_back))
+        assert game.attempts[-1].last_action_at == last_action
+        ready_to_stall.set()
+        await stop.wait()
+
+    async def wait_for_snapshot(after):
+        async with asyncio.timeout(2):
+            while True:
+                snapshot = tournament.read_report(tmp_path)
+                if snapshot.heartbeat_at > after:
+                    return snapshot
+                await asyncio.sleep(0.01)
+
+    runner = asyncio.create_task(tournament.run_tournament(tmp_path, bracket, play_game, stop))
+    try:
+        await asyncio.wait_for(ready_to_stall.wait(), 2)
+        first = await wait_for_snapshot(bracket.heartbeat_at)
+        later = await wait_for_snapshot(first.heartbeat_at)
+        [attempt] = later.games[0].attempts
+        assert (attempt.day, attempt.active_slot) == (3, 2)
+        assert attempt.last_action_at == first.games[0].attempts[0].last_action_at
+        assert attempt.last_action_at is not None
+    finally:
+        stop.set()
+        await runner
+    paused = tournament.read_report(tmp_path)
+    assert paused.status == "paused"
+    assert paused.games[0].attempts[0].status == "interrupted"
+
+
+def test_watch_refreshes_live_details_and_stops_when_paused(tmp_path, monkeypatch, capsys):
+    bracket = event(ai_turn_timeout=5)
+    game = bracket.games[0]
+    game.map = "bean_island"
+    now = datetime.now(UTC)
+    bracket.heartbeat_at = now
+    game.attempts.append(
+        tournament.Attempt(
+            directory="current",
+            started_at=now - timedelta(seconds=10),
+            day=2,
+            active_slot=1,
+            last_action_at=now - timedelta(seconds=7),
+        )
+    )
+    tournament.write_report(tmp_path, bracket)
+    report_path = tmp_path / tournament.REPORT_NAME
+    before = report_path.read_bytes()
+    sleeps = 0
+
+    def advance(_interval):
+        nonlocal sleeps
+        sleeps += 1
+        if sleeps == 1:
+            assert report_path.read_bytes() == before
+            bracket.heartbeat_at = now - timedelta(seconds=20)
+            game.attempts[0].last_action_at = datetime.now(UTC)
+        else:
+            bracket.status = "paused"
+        tournament.write_report(tmp_path, bracket)
+
+    monkeypatch.setattr(tournament, "sleep", advance)
+    tournament.main(["status", "--watch", str(tmp_path)])
+    output = capsys.readouterr().out
+    assert sleeps == 2 and output.count("Tournament running") == 2
+    assert f"{game.id} · bean_island · {game.slot_1} vs. {game.slot_2}" in output
+    assert f"Day 2 · slot 1 {game.slot_1} to play" in output
+    assert "Game elapsed · 0:00:" in output
+    assert "Last committed action · 0:00:" in output
+    assert output.count("no committed action within the AI turn timeout") == 1
+    assert output.count("stale (runner may have stopped)") == 1
+    assert "Tournament paused" in output
 
 
 def test_status_is_read_only_and_runner_lock_is_exclusive(tmp_path, capsys):
@@ -347,7 +459,11 @@ def test_status_is_read_only_and_runner_lock_is_exclusive(tmp_path, capsys):
     tournament.write_report(tmp_path, bracket)
     report_path = tmp_path / tournament.REPORT_NAME
     report = json.loads(report_path.read_text())
+    report.pop("heartbeat_at")
     report["games"][0]["attempts"][0].pop("costs")
+    for attempt in report["games"][0]["attempts"]:
+        for field in ("started_at", "ready_at", "day", "active_slot", "last_action_at"):
+            attempt.pop(field)
     report_path.write_text(json.dumps(report))
     before_status = report_path.read_bytes()
     with tournament.lock_run(tmp_path):
@@ -359,6 +475,7 @@ def test_status_is_read_only_and_runner_lock_is_exclusive(tmp_path, capsys):
         tournament.main(["status", str(tmp_path)])
     output = capsys.readouterr().out
     assert "0/14 games" in output
+    assert "Runner heartbeat · unavailable" in output
     assert "Tournament inference cost (estimated USD) · $0.010000 (partial)" in output
     assert f"Model {game.slot_2} · unavailable" in output
     assert f"Game {game.id} · $0.010000 (partial)" in output
@@ -371,7 +488,9 @@ def test_cli_run_and_resume_reuse_saved_match_and_ai_settings(tmp_path, monkeypa
     run_directory = tmp_path / "tournament"
     calls = []
 
-    async def scripted_match(args, *, config, stop, on_ready, on_result, on_ai_cost):
+    async def scripted_match(
+        args, *, config, stop, on_ready, on_result, on_ai_cost, on_match_event
+    ):
         calls.append((args.run_dir.name, args.model_1, args.model_2))
         assert args.thinking == "low" and args.ai_mcp_profile == "compact"
         assert args.no_browser and config.rules.day_limit == 9
@@ -455,6 +574,7 @@ async def test_live_runner_collects_result_and_issues_read_only_view(tmp_path, m
         ]
     )
     results = []
+    match_events = []
     watch_verified = asyncio.Event()
 
     async def scripted_slot(*, slot, token, match_id, base_url, **_):
@@ -487,11 +607,19 @@ async def test_live_runner_collects_result_and_issues_read_only_view(tmp_path, m
             config=config,
             stop=asyncio.Event(),
             on_result=lambda state: results.append(tournament.GameResult.from_match(state)),
+            on_match_event=match_events.append,
         )
     assert watch_verified.is_set()
     assert len(results) == 1 and results[0].outcome == ("draw" if draw else "slot_2")
+    assert isinstance(match_events[0], SnapshotEvent)
+    assert match_events[0].payload.observation.game_state.battle.value.day == 1
     if draw:
         assert results[0].final_day == 5
+        assert any(
+            isinstance(event, CommandUpdatedEvent)
+            and event.payload.status is CommandStatus.COMPLETED
+            for event in match_events
+        )
     metadata = json.loads((run_directory / "match.json").read_text())
     assert metadata["match_id"] == str(results[0].match_id)
     async with httpx.AsyncClient(timeout=1, trust_env=False) as client:

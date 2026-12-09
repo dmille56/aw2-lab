@@ -210,6 +210,7 @@ CO powers on, 1,000 income per property, and no capture limit.
 ```sh
 aw2-lab tournament run tournament.toml --open-browser
 aw2-lab tournament status /path/to/run
+aw2-lab tournament status --watch /path/to/run
 aw2-lab tournament resume /path/to/run
 ```
 
@@ -249,6 +250,13 @@ usage, with or without `--ai-log`. They include retries and prior attempts
 when you resume. A total is partial when some costs are missing and unavailable
 when none are known, including subscription usage when Pi supplies no price.
 Attempts recorded before cost tracking was added are treated as missing cost data.
+
+Use `status --watch` to follow the active matchup, map, AW2 day, player to
+move, game elapsed time, and time since the last committed action. The runner
+publishes a heartbeat every five seconds. The display flags a heartbeat as
+stale after 15 seconds and reports when no action has committed within the
+configured AI turn timeout. Watch exits when the tournament pauses or completes.
+Ctrl-C exits the watcher independently of the tournament runner.
 
 Ctrl-C, a host or emulator error, a timeout, or an unverified AW2 result pauses
 the run. `resume` starts the first unscored game over and preserves previous
