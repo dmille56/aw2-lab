@@ -137,14 +137,27 @@ test("places the saved-match timeline directly below the map", async ({
   const usage = page.getByRole("region", {
     name: "AI models and inference costs",
   });
-  await expect(usage).toContainText(
-    "Match total (estimated USD) · $0.003000 (partial)",
-  );
-  await expect(usage.getByRole("listitem").first()).toContainText(
-    "provider/first, provider/second",
-  );
+  await expect(usage.getByText("Match total (estimated USD)")).toBeVisible();
+  await expect(
+    usage.getByText("$0.003000 (partial)", { exact: true }),
+  ).toBeVisible();
+  const firstPlayer = usage.getByRole("listitem").first();
+  await expect(
+    firstPlayer.getByText("provider/first", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    firstPlayer.getByText("provider/second", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    firstPlayer.getByText("$0.003000", { exact: true }),
+  ).toBeVisible();
   const secondPlayer = usage.getByRole("listitem").last();
-  await expect(secondPlayer).toContainText("provider/configured (configured)");
+  await expect(
+    secondPlayer.getByText("provider/configured", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    secondPlayer.getByText("Configured model", { exact: true }),
+  ).toBeVisible();
   await expect(secondPlayer).not.toContainText("$");
   await expect(page.locator("#board .tile")).toHaveCount(4);
   await expect(status).toContainText(`Revision ${revision}`);
@@ -159,6 +172,8 @@ test("places the saved-match timeline directly below the map", async ({
     expect(controls.y).toBeGreaterThanOrEqual(map.y + map.height);
     expect(controls.x).toBeCloseTo(map.x);
     expect(controls.x + controls.width).toBeLessThanOrEqual(width);
+    const usagePanel = await usage.boundingBox();
+    expect(usagePanel.x + usagePanel.width).toBeLessThanOrEqual(width);
   }
 
   await page.getByRole("link", { name: "Skip to match timeline" }).focus();

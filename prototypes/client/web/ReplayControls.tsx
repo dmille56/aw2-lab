@@ -50,20 +50,38 @@ export function ReplayAIUsagePanel({ usage }: { usage: ReplayAIUsage }) {
     >
       <h2 id="replay-ai-heading">AI models and inference costs</h2>
       {usage.estimated_cost && (
-        <p>Match total (estimated USD) · {usage.estimated_cost}</p>
+        <p className="replay-ai-total">
+          <span>Match total (estimated USD)</span>
+          <strong className="replay-ai-amount">{usage.estimated_cost}</strong>
+        </p>
       )}
       <ul>
         {usage.players.map((player) => (
-          <li key={player.slot}>
-            <strong>Player {player.slot.slice(-1)}</strong>
+          <li
+            key={player.slot}
+            className="replay-ai-player"
+            data-player={player.slot.slice(-1)}
+          >
+            <h3>Player {player.slot.slice(-1)}</h3>
             {player.models.length > 0 && (
-              <div>
-                {player.models.join(", ")}
-                {player.configured_model && " (configured)"}
+              <div className="replay-ai-models">
+                {player.models.map((model, index) => (
+                  <span className="replay-ai-model" key={index}>
+                    {model}
+                  </span>
+                ))}
+                {player.configured_model && (
+                  <span className="replay-ai-label">Configured model</span>
+                )}
               </div>
             )}
             {player.estimated_cost && (
-              <div>Estimated USD · {player.estimated_cost}</div>
+              <p className="replay-ai-cost">
+                <span className="replay-ai-label">Estimated USD</span>
+                <strong className="replay-ai-amount">
+                  {player.estimated_cost}
+                </strong>
+              </p>
             )}
           </li>
         ))}
