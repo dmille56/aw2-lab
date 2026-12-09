@@ -178,3 +178,31 @@ after the accepted scope was complete and is recorded in the
    - [X] Add an opt-in late write and fresh-roster mapping to the isolated recorder, restricted to a fresh isolated save, Hourglass Isle, and Andy vs Max. The write is read back before confirmation and the recorder reports requested map, flag opt-in, progress, and failure reason.
    - [X] Verify the opt-in Hourglass Isle recorder path in headless and windowed mGBA; use AW2's in-battle Save command on the isolated windowed copy and restart from that save in both modes. Hourglass Isle loaded after restart without the late write. The post-restart run later stopped on a saved-profile CO identity mismatch, after map setup had loaded; see [[file:LIVE-SDK-ACCEPTANCE.md::*Milestone 5 late-write map unlock persistence (2026-11-13)][the acceptance record]]. This accepts persistence only for the tested Hourglass Isle flow, not other save-dependent profiles.
    - [X] Verify partially unlocked saves in headless/windowed mGBA: Pay Dirt and, in a later save update, Long Road loaded while Hourglass Isle remained locked. Both map checks reached Versus setup before stopping on the saved profile's player-1 CO mismatch; see [[file:LIVE-SDK-ACCEPTANCE.md::*Milestone 5 partially unlocked Battle Maps save (2026-11-14)][the partial-save acceptance record]] and its Long Road update.
+
+* Tournament follow-up
+
+** TODO Add live tournament status and stall detection
+   Add =tournament status --watch= with the active matchup, map, AW2 day,
+   current player, elapsed time, and time since the last committed action.
+   Track runner heartbeat separately from game progress.
+
+** TODO Record game and attempt history
+   Record attempt duration, outcome, and failure reason. Show the next game
+   on resume and provide access to available logs and saved replays.
+
+** TODO Add a persistent local tournament view
+   Show live progress, group standings, the playoff bracket, seed tiebreaks,
+   and a filterable game list with access to the live board and saved replays.
+
+** TODO Add matchup and map analysis
+   Add a head-to-head matrix with win, draw, and loss counts, map and seat
+   filters, and sample sizes. Flag mirrored pairs where the same seat wins
+   both games and chart Elo by completed game.
+
+** TODO Break down tournament cost and runtime
+   Chart cumulative estimated spend and elapsed time, show the cost of failed
+   or interrupted attempts, and summarize AI turn timings and cost coverage.
+
+** TODO Compare saved tournament runs
+   Compare runs side by side by roster, seed, maps, settings, results,
+   runtime, and cost. Show shared matchup results with game counts.
