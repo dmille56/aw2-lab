@@ -20,13 +20,26 @@ class LocalLaunch:
         self.tickets: dict[str, tuple[str, float]] = {}
         app.add_middleware(WatchAccess, launch=self)
         app.add_api_route("/local-launch/claim", self.claim, methods=["POST"])
+        app.add_api_route("/local-launch/watch/{match_id}", self.watch_link, methods=["POST"])
 
     def browser_url(self, token: str) -> str:
+        now = time.monotonic()
+        self.tickets = {key: entry for key, entry in self.tickets.items() if entry[1] > now}
         ticket = secrets.token_urlsafe(32)
-        self.tickets[ticket] = (token, time.monotonic() + 300)
+        self.tickets[ticket] = (token, now + 300)
         # Fragments never enter HTTP access logs or Referer headers. The client
         # clears this one-use capability before exchanging it for credentials.
         return f"{self.base_url}/client/#launch={ticket}"
+
+    async def watch_link(self, match_id: UUID, request: Request) -> JSONResponse:
+        expected = f"Bearer {self.watch_token}".encode()
+        if not secrets.compare_digest(request.headers.get("authorization", "").encode(), expected):
+            raise HTTPException(401, "Read-only match credential required")
+        if match_id != self.match_id:
+            raise HTTPException(404, "Match is no longer available")
+        return JSONResponse(
+            {"url": self.browser_url(self.watch_token)}, headers={"Cache-Control": "no-store"}
+        )
 
     async def claim(self, request: Request) -> JSONResponse:
         if request.headers.get("origin", self.base_url) != self.base_url:
@@ -63,6 +76,11 @@ class WatchAccess:
             if any(
                 k == b"authorization" and secrets.compare_digest(v, expected) for k, v in headers
             ):
+                if scope["method"] == "POST" and scope["path"] == (
+                    f"/local-launch/watch/{self.launch.match_id}"
+                ):
+                    await self.app(scope, receive, send)
+                    return
                 prefix = f"/v1/matches/{self.launch.match_id}"
                 allowed = {
                     "/v1/capabilities",

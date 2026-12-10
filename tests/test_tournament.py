@@ -19,6 +19,7 @@ from test_state_validation import memory as memory  # noqa: PLC0414
 
 from aw2_lab import play, tournament
 from aw2_lab.ai_turn_log import InferenceCost
+from aw2_lab.api.tournament_view import create_tournament_app
 from aw2_lab.match_contract import (
     CommandResult,
     CommandStatus,
@@ -647,6 +648,7 @@ async def test_live_runner_collects_result_and_issues_read_only_view(tmp_path, m
     assets = tmp_path / "assets"
     assets.mkdir()
     (assets / "index.html").write_text('<meta name="aw2-local-launch" content="1">')
+    (assets / "tournament.html").touch()
     config = event().config.model_copy(update={"day_limit": 5}).match_configuration()
     options = play.parser().parse_args(
         [
@@ -665,11 +667,28 @@ async def test_live_runner_collects_result_and_issues_read_only_view(tmp_path, m
     results = []
     match_events = []
     watch_verified = asyncio.Event()
+    bracket = event()
+    game = bracket.games[0]
+    attempt = tournament.Attempt(directory="match")
+    game.attempts.append(attempt)
+    dashboard_token = "test-dashboard-token" * 2
+    dashboard = create_tournament_app(tmp_path, dashboard_token, assets=assets)
+
+    def record_ready(match_id):
+        attempt.match_id = match_id
+        tournament.write_report(tmp_path, bracket)
 
     async def scripted_slot(*, slot, token, match_id, base_url, **_):
         if slot is PlayerSlot.SLOT_1:
-            links = json.loads((run_directory / "views.json").read_text())
-            ticket = links["Watch (read only)"].split("#launch=")[1]
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=dashboard), base_url="http://127.0.0.1"
+            ) as client:
+                link = await client.post(
+                    f"/tournament/games/{game.id}/watch",
+                    headers={"Authorization": f"Bearer {dashboard_token}"},
+                )
+                assert link.status_code == 200, link.text
+                ticket = link.json()["url"].split("#launch=")[1]
             async with httpx.AsyncClient(base_url=base_url, trust_env=False) as viewer:
                 claim = await viewer.post("/local-launch/claim", json={"ticket": ticket})
                 assert claim.status_code == 200 and claim.json()["match_id"] == str(match_id)
@@ -695,6 +714,7 @@ async def test_live_runner_collects_result_and_issues_read_only_view(tmp_path, m
             options,
             config=config,
             stop=asyncio.Event(),
+            on_ready=record_ready,
             on_result=lambda state: results.append(tournament.GameResult.from_match(state)),
             on_match_event=match_events.append,
         )

@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "lint": "eslint . --max-warnings=0 && stylelint 'web/**/*.css' && html-validate web/index.html && node scripts/validate-config.js",
+    "lint": "eslint . --max-warnings=0 && stylelint 'web/**/*.css' && html-validate 'web/*.html' && node scripts/validate-config.js",
     "format:check": "prettier --check .",
     "format": "prettier --write .",
     "test": "vitest run --coverage",

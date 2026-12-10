@@ -212,6 +212,7 @@ aw2-lab tournament run tournament.toml --open-browser
 aw2-lab tournament status /path/to/run
 aw2-lab tournament status --watch /path/to/run
 aw2-lab tournament status --history /path/to/run
+aw2-lab tournament view /path/to/run
 aw2-lab tournament resume /path/to/run
 ```
 
@@ -265,6 +266,16 @@ command journals and AI log directories where present, and prints an
 `aw2-lab replay` command for attempts with saved checkpoints. Older attempts
 and attempts abandoned by an unexpected runner exit may have no recorded duration.
 Paused status and `resume` identify the first unscored game.
+
+Use `tournament view` to open a private loopback dashboard for a running,
+paused, or completed tournament. It refreshes the progress, group standings,
+and playoff bracket every two seconds and marks series decided by group-stage
+seed. Search games by model, game ID, or round, and filter by map or status.
+**Watch live** opens the read-only board and **Replay** opens a saved attempt
+in a separate tab. The dashboard ships in the production client build, and
+replays use `AW2_ROM_PATH` or `--rom`. Use `--no-browser` to print the dashboard
+link. Ctrl-C closes the dashboard and its replay views independently of the
+tournament runner.
 
 Ctrl-C, a host or emulator error, a timeout, or an unverified AW2 result pauses
 the run. `resume` starts the first unscored game over and preserves previous

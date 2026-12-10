@@ -603,6 +603,11 @@ def has_replay(directory: Path, match_id: UUID | None) -> bool:
     )
 
 
+def attempt_path(root: Path, attempt: Attempt) -> Path | None:
+    path = (root / attempt.directory).resolve()
+    return path if path != root and path.is_relative_to(root) and path.is_dir() else None
+
+
 def show_history(directory: Path, tournament: Tournament) -> None:
     show_live_status(tournament)
     root = directory.resolve()
@@ -625,8 +630,8 @@ def show_history(directory: Path, tournament: Tournament) -> None:
             if attempt.failure_reason:
                 details.append(attempt.failure_reason)
             print(f"  Attempt {number} · " + " · ".join(details))
-            path = (root / attempt.directory).resolve()
-            if not path.is_relative_to(root) or path == root or not path.is_dir():
+            path = attempt_path(root, attempt)
+            if path is None:
                 continue
             print(f"    Directory · {path}")
             journal = path / "storage" / "commands.jsonl"
@@ -809,6 +814,17 @@ def parser() -> argparse.ArgumentParser:
         "--watch", action="store_true", help="refresh until paused or completed"
     )
     status_view.add_argument("--history", action="store_true", help="show games and attempts")
+    view = commands.add_parser("view", help="open the local tournament dashboard")
+    view.add_argument("directory", type=Path)
+    view.add_argument("--rom", type=Path, default=os.environ.get("AW2_ROM_PATH"))
+    view.add_argument(
+        "--client-dist",
+        type=Path,
+        default=os.environ.get("AW2_CLIENT_DIST", "prototypes/client/dist"),
+    )
+    view.add_argument("--sprite-pack", type=Path, default=os.environ.get("AW2_CLIENT_SPRITES"))
+    view.add_argument("--port", type=play.port_number, default=0)
+    view.add_argument("--no-browser", action="store_true", help="print the private dashboard link")
     for command in (run, resume):
         play.add_runtime_arguments(command)
         command.add_argument("--open-browser", action="store_true", help="open each live game")
@@ -874,6 +890,11 @@ def main(argv: list[str] | None = None) -> None:
     args = cli.parse_args(argv)
     old_mask = os.umask(0o077)
     try:
+        if args.command == "view":
+            from aw2_lab.api.tournament_view import serve
+
+            serve(args)
+            return
         if args.command == "status":
             directory = args.directory.expanduser()
             if args.watch:
