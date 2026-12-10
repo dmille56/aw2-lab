@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { TournamentAnalysis } from "./TournamentAnalysis";
 import type { Game, GameStatus, TournamentSnapshot } from "./types";
 
 const stages = {
@@ -461,6 +462,7 @@ export function TournamentDashboard({ token }: { token: string | null }) {
             bracket={snapshot.data.bracket}
             podium={snapshot.data.podium}
           />
+          <TournamentAnalysis data={snapshot.data} />
           <GameList
             games={snapshot.data.games}
             openViewer={(path) => void openViewer(path)}

@@ -10,6 +10,7 @@ export type GameStatus =
 export interface Game {
   id: string;
   pairing: string;
+  map_id: string;
   map: string;
   models: [string, string];
   status: GameStatus;
@@ -54,5 +55,12 @@ export interface TournamentSnapshot {
   groups: Record<string, Standing[]>;
   bracket: Series[];
   podium: Partial<Record<"first" | "second" | "third", string>>;
+  initial_elo: number;
+  elo_history: EloUpdate[];
   games: Game[];
+}
+
+export interface EloUpdate {
+  game_id: string;
+  ratings: Record<string, number>;
 }

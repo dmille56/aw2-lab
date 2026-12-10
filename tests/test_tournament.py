@@ -184,6 +184,10 @@ def test_elo_uses_raw_game_outcomes_and_both_pre_game_ratings():
     assert ratings[second.slot_2].elo == pytest.approx(1500 - change)
     assert ratings[first.slot_1].wins == 1 and ratings[first.slot_1].draws == 1
     assert sum(row.elo for row in ratings.values()) == pytest.approx(6000)
+    history = bracket.elo_history()
+    assert [game_id for game_id, _ in history] == [first.id, second.id]
+    assert history[0][1] == {first.slot_1: 1516, first.slot_2: 1484}
+    assert history[1][1] == {model: ratings[model].elo for model in (second.slot_1, second.slot_2)}
 
 
 def test_playoff_series_counts_each_model_across_the_slot_swap():

@@ -289,3 +289,82 @@ button:hover {
   margin-top: 10px;
   overflow-wrap: anywhere;
 }
+
+.tournament-analysis {
+  margin-top: 28px;
+  padding: clamp(12px, 3vw, 22px);
+  min-width: 0;
+}
+
+.tournament-analysis summary {
+  cursor: pointer;
+  font-size: 1.24rem;
+  font-weight: 650;
+}
+
+.tournament-analysis h3 {
+  margin: 12px 0 2px;
+}
+
+.matrix-panel {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.matrix-panel :is(th, td) {
+  min-width: 95px;
+  max-width: 150px;
+  padding: 7px 10px;
+  border-right: 1px solid var(--border);
+}
+
+.matrix-panel th:first-child {
+  position: sticky;
+  left: 0;
+  background: var(--surface);
+}
+
+.matrix-panel small,
+.analysis-results small {
+  display: block;
+  color: var(--muted);
+}
+
+.analysis-results,
+.elo-history {
+  margin-top: 16px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.analysis-results ul {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+
+.elo-history canvas {
+  display: block;
+  width: 100%;
+  height: 245px;
+}
+
+.elo-history select {
+  max-width: 100%;
+}
+
+.elo-readout {
+  display: flex;
+  gap: 4px 16px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+.elo-series-0 {
+  color: var(--accent);
+}
+
+.elo-series-1 {
+  color: #8bcafd;
+}

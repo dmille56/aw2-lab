@@ -65,6 +65,13 @@ def test_dashboard_refreshes_and_opens_an_attempt_replay(memory, tmp_path, monke
         assert report["groups"]["A"][0]["points"] == 3
         assert report["bracket"][0]["decided_by_seed"]
         assert report["games"][0]["replays"] == [1]
+        assert report["games"][0]["map_id"] == "sabre_range"
+        assert report["initial_elo"] == 1500
+        assert len(report["elo_history"]) == 10
+        assert report["elo_history"][0] == {
+            "game_id": run.games[0].id,
+            "ratings": {run.games[0].slot_1: 1500, run.games[0].slot_2: 1500},
+        }
         assert str(tmp_path) not in json.dumps(report)
 
         run.status = "paused"

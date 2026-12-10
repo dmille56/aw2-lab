@@ -197,10 +197,10 @@ after the accepted scope was complete and is recorded in the
    bracket, seed tiebreaks, and a filterable game list with access to the
    live board and saved replays.
 
-** TODO Add matchup and map analysis
-   Add a head-to-head matrix with win, draw, and loss counts, map and seat
-   filters, and sample sizes. Flag mirrored pairs where the same seat wins
-   both games and chart Elo by completed game.
+** DONE Add matchup and map analysis
+   Expand Matchup and map analysis in =tournament view= for the head-to-head
+   matrix with win, draw, loss, and sample counts. Filter by map and row
+   seat, review same-seat wins in mirrored pairs, and compare Elo histories.
 
 ** TODO Break down tournament cost and runtime
    Chart cumulative estimated spend and elapsed time, show the cost of failed

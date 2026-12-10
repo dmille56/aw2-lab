@@ -277,6 +277,12 @@ replays use `AW2_ROM_PATH` or `--rom`. Use `--no-browser` to print the dashboard
 link. Ctrl-C closes the dashboard and its replay views independently of the
 tournament runner.
 
+Expand **Matchup and map analysis** for head-to-head win, draw, loss, and
+game counts. The seat filter applies to the row model. Flagged mirrored
+pairs are completed games on the same map with swapped seats where the same
+seat won both. The Elo chart follows all completed games in tournament order
+and lets you compare two models and inspect their ratings after each game.
+
 Ctrl-C, a host or emulator error, a timeout, or an unverified AW2 result pauses
 the run. `resume` starts the first unscored game over and preserves previous
 attempts and scores. The game timeout defaults to four hours and can be set

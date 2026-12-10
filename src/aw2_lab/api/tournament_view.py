@@ -60,6 +60,7 @@ def snapshot(directory: Path, run: tournament.Tournament) -> dict[str, object]:
             {
                 "id": game.id,
                 "pairing": game.pairing,
+                "map_id": map_id,
                 "map": MAPS_BY_ID[map_id].name,
                 "models": (game.slot_1, game.slot_2),
                 "status": status,
@@ -94,6 +95,10 @@ def snapshot(directory: Path, run: tournament.Tournament) -> dict[str, object]:
         },
         "bracket": [pair.model_dump() for pair in series.values()],
         "podium": tournament.podium(series),
+        "initial_elo": tournament.INITIAL_ELO,
+        "elo_history": [
+            {"game_id": game_id, "ratings": ratings} for game_id, ratings in run.elo_history()
+        ],
         "games": games,
     }
 

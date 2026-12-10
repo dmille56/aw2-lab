@@ -365,17 +365,29 @@ class Tournament(TournamentModel):
     def ratings(self) -> list[Rating]:
         ratings = {model: Rating(model=model) for model in self.config.models}
         for game in self.games:
-            if game.result is None:
-                continue
-            first, second = ratings[game.slot_1], ratings[game.slot_2]
-            score = game_score(game, first.model)
-            expected = 1 / (1 + 10 ** ((second.elo - first.elo) / 400))
-            change = ELO_K * (score - expected)
-            first.elo += change
-            second.elo -= change
-            count_game(first, score)
-            count_game(second, 1 - score)
+            if game.result is not None:
+                rate_game(game, ratings[game.slot_1], ratings[game.slot_2])
         return sorted(ratings.values(), key=lambda row: (-row.elo, row.model))
+
+    def elo_history(self) -> list[tuple[str, dict[str, float]]]:
+        ratings = {model: Rating(model=model) for model in self.config.models}
+        history = []
+        for game in self.games:
+            if game.result is not None:
+                first, second = ratings[game.slot_1], ratings[game.slot_2]
+                rate_game(game, first, second)
+                history.append((game.id, {first.model: first.elo, second.model: second.elo}))
+        return history
+
+
+def rate_game(game: Game, first: Rating, second: Rating) -> None:
+    score = game_score(game, first.model)
+    expected = 1 / (1 + 10 ** ((second.elo - first.elo) / 400))
+    change = ELO_K * (score - expected)
+    first.elo += change
+    second.elo -= change
+    count_game(first, score)
+    count_game(second, 1 - score)
 
 
 def mirrored_games(
