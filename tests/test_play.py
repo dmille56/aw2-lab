@@ -729,6 +729,7 @@ async def test_pi_turn_summaries_report_cost_and_model_across_slots_and_retries(
     budget = play.TurnBudget(1)
     match_id = uuid4()
     costs = Mock()
+    timings = Mock()
     for turn, slot in enumerate((PlayerSlot.SLOT_1, PlayerSlot.SLOT_2, PlayerSlot.SLOT_1), 1):
         budget.limit = turn
         await play.ai_player(
@@ -745,10 +746,14 @@ async def test_pi_turn_summaries_report_cost_and_model_across_slots_and_retries(
             stop=asyncio.Event(),
             log_mode=mode,
             on_ai_cost=costs,
+            on_ai_timing=timings,
         )
         recorded_slot, cost = costs.call_args.args
         assert recorded_slot is slot
         assert cost.display() == ("$0.015345", "$0.000000", "unavailable")[turn - 1]
+        timed_slot, timing = timings.call_args.args
+        assert timed_slot is slot and timing.turns == 1 and timing.seconds > 0
+        assert (timing.costed_responses, timing.responses) == ((2, 2), (1, 1), (0, 2))[turn - 1]
 
     output = capsys.readouterr().out.splitlines()
     summaries = [line for line in output if " Timing: " in line]

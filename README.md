@@ -283,6 +283,13 @@ pairs are completed games on the same map with swapped seats where the same
 seat won both. The Elo chart follows all completed games in tournament order
 and lets you compare two models and inspect their ratings after each game.
 
+Expand **Cost and runtime** for cumulative estimated USD spend and time spent
+in game attempts, including retries. Elapsed attempt time excludes pauses
+between attempts. The dashboard separates spend on failed, timed-out, and
+interrupted attempts and shows per-model AI turn timing averages. Cost
+coverage counts recorded assistant responses with a usable price. Older
+attempts retain their existing totals but may lack timing or response counts.
+
 Ctrl-C, a host or emulator error, a timeout, or an unverified AW2 result pauses
 the run. `resume` starts the first unscored game over and preserves previous
 attempts and scores. The game timeout defaults to four hours and can be set

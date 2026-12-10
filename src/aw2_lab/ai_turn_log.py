@@ -130,7 +130,7 @@ class InferenceCost:
         self.reported |= other.reported
         self.incomplete |= other.incomplete
 
-    def record(self, message: dict[str, Any]) -> None:
+    def record(self, message: dict[str, Any]) -> bool:
         usage = message.get("usage")
         cost = usage.get("cost") if isinstance(usage, dict) else None
         total = cost.get("total") if isinstance(cost, dict) else None
@@ -143,14 +143,41 @@ class InferenceCost:
             ):
                 self.usd += usd
                 self.reported = True
-                return
+                return True
         self.incomplete = True
+        return False
 
     def display(self) -> str:
         if not self.reported:
             return "unavailable"
         amount = "<$0.000001" if 0 < self.usd < Decimal("0.000001") else f"${self.usd:.6f}"
         return f"{amount} (partial)" if self.incomplete else amount
+
+
+@dataclass
+class TurnMetrics:
+    turns: int = 0
+    seconds: float = 0
+    pi_startup: float = 0
+    model: float = 0
+    tools: float = 0
+    pi_other: float = 0
+    state_check: float = 0
+    launcher: float = 0
+    responses: int = 0
+    costed_responses: int = 0
+
+    def add(self, other: TurnMetrics) -> None:
+        self.turns += other.turns
+        self.seconds += other.seconds
+        self.pi_startup += other.pi_startup
+        self.model += other.model
+        self.tools += other.tools
+        self.pi_other += other.pi_other
+        self.state_check += other.state_check
+        self.launcher += other.launcher
+        self.responses += other.responses
+        self.costed_responses += other.costed_responses
 
 
 @dataclass
@@ -162,6 +189,8 @@ class TurnTiming:
     state_check: float = 0
     cost: InferenceCost = field(default_factory=InferenceCost)
     reported_model: str | None = None
+    responses: int = 0
+    costed_responses: int = 0
 
     @contextmanager
     def measure_state_check(self) -> Iterator[None]:
@@ -192,6 +221,21 @@ class TurnTiming:
             + [f"{label} {value / 100:.2f}s" for label, value in zip(phases, rounded, strict=True)]
         )
 
+    def metrics(self, elapsed: float) -> TurnMetrics:
+        busy = self.pi_startup + self.model + self.tools + self.pi_other + self.state_check
+        return TurnMetrics(
+            turns=1,
+            seconds=elapsed,
+            pi_startup=self.pi_startup,
+            model=self.model,
+            tools=self.tools,
+            pi_other=self.pi_other,
+            state_check=self.state_check,
+            launcher=max(0, elapsed - busy),
+            responses=self.responses,
+            costed_responses=self.costed_responses,
+        )
+
 
 @contextmanager
 def time_ai_turn(
@@ -201,8 +245,9 @@ def time_ai_turn(
     configured_model: str | None = None,
     token: str = "",
     match_cost: InferenceCost | None = None,
+    on_timing: Callable[[TurnMetrics], None] | None = None,
 ) -> Iterator[TurnTiming | None]:
-    if mode is None:
+    if mode is None and on_timing is None:
         yield None
         return
     started = monotonic()
@@ -211,19 +256,22 @@ def time_ai_turn(
         yield timing
     finally:
         elapsed = monotonic() - started
-        summary = f"{prefix} Timing: {timing.summary(elapsed)}"
-        if timing.reported_model is not None:
-            summary += f" · AI model: {_display(timing.reported_model, token)}"
-        elif configured_model is not None:
-            summary += f" · AI model: {_display(configured_model, token)} (configured)"
-        print(summary, flush=True)
-        if match_cost is not None:
-            match_cost.add(timing.cost)
-            print(
-                f"{prefix} Cost (estimated USD): turn {timing.cost.display()}, "
-                f"match total {match_cost.display()}",
-                flush=True,
-            )
+        if on_timing is not None:
+            on_timing(timing.metrics(elapsed))
+        if mode is not None:
+            summary = f"{prefix} Timing: {timing.summary(elapsed)}"
+            if timing.reported_model is not None:
+                summary += f" · AI model: {_display(timing.reported_model, token)}"
+            elif configured_model is not None:
+                summary += f" · AI model: {_display(configured_model, token)} (configured)"
+            print(summary, flush=True)
+            if match_cost is not None:
+                match_cost.add(timing.cost)
+                print(
+                    f"{prefix} Cost (estimated USD): turn {timing.cost.display()}, "
+                    f"match total {match_cost.display()}",
+                    flush=True,
+                )
 
 
 def _covered_time(intervals: list[tuple[float, float]]) -> float:
@@ -243,10 +291,12 @@ class _AttemptLog:
         mode: LogMode | None,
         token: str,
         on_cost: Callable[[InferenceCost, bool], None] | None,
+        track_timing: bool,
     ) -> None:
         self.mode = mode
         self.token = token
         self.on_cost = on_cost
+        self.track_timing = track_timing
         self.process_bounds: tuple[float, float] | None = None
         self.first_activity: float | None = None
         self.tool_starts: defaultdict[tuple[str, str], deque[float]] = defaultdict(deque)
@@ -258,6 +308,8 @@ class _AttemptLog:
         self.reported_model: str | None = None
         self.response_ids: set[str] = set()
         self.response_pending = False
+        self.responses = 0
+        self.costed_responses = 0
 
     @contextmanager
     def measure_process(self) -> Iterator[None]:
@@ -269,6 +321,8 @@ class _AttemptLog:
 
     def record_timing(self, timing: TurnTiming) -> None:
         timing.cost.add(self.cost)
+        timing.responses += self.responses
+        timing.costed_responses += self.costed_responses
         if self.reported_model is not None:
             timing.reported_model = self.reported_model
         if self.process_bounds is None:
@@ -312,7 +366,7 @@ class _AttemptLog:
         if event is None:
             return
         kind = event.get("type")
-        now = monotonic() if self.mode is not None else 0
+        now = monotonic() if self.track_timing else 0
         message = event.get("message")
         name = event.get("toolName")
         is_tool = isinstance(name, str) and kind in ("tool_execution_start", "tool_execution_end")
@@ -341,7 +395,8 @@ class _AttemptLog:
                         and model.strip()
                     ):
                         self.reported_model = f"{provider}/{model}"
-                    self.cost.record(message)
+                    self.responses += 1
+                    self.costed_responses += self.cost.record(message)
                     if self.on_cost is not None:
                         self.on_cost(self.cost, False)
                 if self.message_start is not None:
@@ -349,7 +404,7 @@ class _AttemptLog:
                         now, tuple(_render_event(event, self.mode, self.token)) if self.mode else ()
                     )
                     return
-        if self.mode is None:
+        if not self.track_timing:
             return
         duration = None
         if isinstance(name, str):
@@ -365,8 +420,9 @@ class _AttemptLog:
                 if not starts:
                     del self.tool_starts[key]
                 self.tool_intervals.append((started, now))
-        for index, item in enumerate(_render_event(event, self.mode, self.token)):
-            yield f"{item} [{duration:.2f}s]" if index == 0 and duration is not None else item
+        if self.mode is not None:
+            for index, item in enumerate(_render_event(event, self.mode, self.token)):
+                yield f"{item} [{duration:.2f}s]" if index == 0 and duration is not None else item
 
 
 async def _follow(
@@ -416,11 +472,11 @@ async def follow_ai_log(
     timing: TurnTiming | None = None,
     on_cost: Callable[[InferenceCost, bool], None] | None = None,
 ) -> AsyncIterator[_AttemptLog | None]:
-    if mode is None and on_cost is None:
+    if mode is None and on_cost is None and timing is None:
         yield None
         return
     ended = asyncio.Event()
-    attempt = _AttemptLog(mode, token, on_cost)
+    attempt = _AttemptLog(mode, token, on_cost, track_timing=mode is not None or timing is not None)
     if on_cost is not None:
         on_cost(attempt.cost, False)
     task = asyncio.create_task(_follow(path, offset, ended, prefix, attempt))

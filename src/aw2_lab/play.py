@@ -29,6 +29,7 @@ from aw2_lab.ai_host import prepare_pi
 from aw2_lab.ai_turn_log import (
     InferenceCost,
     LogMode,
+    TurnMetrics,
     color_ai_log_prefix,
     follow_ai_log,
     time_ai_turn,
@@ -430,6 +431,7 @@ async def ai_player(
     mcp_profile: BriefFormat = "standard",
     render_initial_brief: Callable[[StateResponse, TurnBrief], str] | None = None,
     on_ai_cost: Callable[[PlayerSlot, InferenceCost], None] | None = None,
+    on_ai_timing: Callable[[PlayerSlot, TurnMetrics], None] | None = None,
     host_root: Path | None = None,
     prompt_suffix: str = "",
     sandbox: PiSandbox | None = None,
@@ -476,6 +478,10 @@ async def ai_player(
             settled_cost.add(cost)
         on_ai_cost(slot, current)
 
+    def report_timing(metrics: TurnMetrics) -> None:
+        assert on_ai_timing is not None
+        on_ai_timing(slot, metrics)
+
     async with AsyncAW2Client(base_url, credential=token) as player:
         while not stop.is_set():
             try:
@@ -506,7 +512,12 @@ async def ai_player(
             if log_mode:
                 turn_prefix = color_ai_log_prefix(turn_prefix, own_slot)
             with time_ai_turn(
-                log_mode, turn_prefix, configured_model=model, token=token, match_cost=budget.cost
+                log_mode,
+                turn_prefix,
+                configured_model=model,
+                token=token,
+                match_cost=budget.cost,
+                on_timing=report_timing if on_ai_timing is not None else None,
             ) as timing:
                 for attempt in range(1, attempts + 1):
                     if attempt == 1:
@@ -702,6 +713,7 @@ async def run(
     on_ready: Callable[[UUID], None] | None = None,
     on_result: Callable[[StateResponse], None] | None = None,
     on_ai_cost: Callable[[PlayerSlot, InferenceCost], None] | None = None,
+    on_ai_timing: Callable[[PlayerSlot, TurnMetrics], None] | None = None,
     on_match_event: Callable[[MatchEvent], None] | None = None,
 ) -> None:
     if stop is None:
@@ -714,6 +726,7 @@ async def run(
                 on_ready=on_ready,
                 on_result=on_result,
                 on_ai_cost=on_ai_cost,
+                on_ai_timing=on_ai_timing,
                 on_match_event=on_match_event,
             )
         return
@@ -789,6 +802,7 @@ async def run(
             on_ready=on_ready,
             on_result=on_result,
             on_ai_cost=on_ai_cost,
+            on_ai_timing=on_ai_timing,
             on_match_event=on_match_event,
         )
 
@@ -862,6 +876,7 @@ async def _serve_run(
     on_ready: Callable[[UUID], None] | None,
     on_result: Callable[[StateResponse], None] | None,
     on_ai_cost: Callable[[PlayerSlot, InferenceCost], None] | None,
+    on_ai_timing: Callable[[PlayerSlot, TurnMetrics], None] | None,
     on_match_event: Callable[[MatchEvent], None] | None,
 ) -> None:
     host_settings = HostSettings(
@@ -1016,6 +1031,7 @@ async def _serve_run(
                         log_mode=args.ai_log,
                         mcp_profile=args.ai_mcp_profile,
                         on_ai_cost=on_ai_cost,
+                        on_ai_timing=on_ai_timing,
                         host_root=host_root,
                         sandbox=sandbox,
                     )

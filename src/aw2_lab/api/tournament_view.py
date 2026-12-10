@@ -25,6 +25,7 @@ from aw2_lab.map_catalog import MAPS_BY_ID
 from aw2_lab.play_resume import RunMetadata
 from aw2_lab.replay import SavedReplay, open_replay
 from aw2_lab.state_validation import BattleLayout, load_battle_layout
+from aw2_lab.tournament_runtime import runtime_summary
 
 
 def active_game(run: tournament.Tournament) -> tournament.Game | None:
@@ -99,6 +100,7 @@ def snapshot(directory: Path, run: tournament.Tournament) -> dict[str, object]:
         "elo_history": [
             {"game_id": game_id, "ratings": ratings} for game_id, ratings in run.elo_history()
         ],
+        "runtime": runtime_summary(run),
         "games": games,
     }
 

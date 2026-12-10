@@ -57,10 +57,49 @@ export interface TournamentSnapshot {
   podium: Partial<Record<"first" | "second" | "third", string>>;
   initial_elo: number;
   elo_history: EloUpdate[];
+  runtime: TournamentRuntime;
   games: Game[];
 }
 
 export interface EloUpdate {
   game_id: string;
   ratings: Record<string, number>;
+}
+
+export interface Cost {
+  usd: string;
+  reported: boolean;
+  incomplete: boolean;
+}
+
+export interface AttemptRuntime {
+  game_id: string;
+  number: number;
+  status: string;
+  seconds: number | null;
+  cumulative_seconds: number | null;
+  runtime_partial: boolean;
+  cost: Cost;
+  cumulative_cost: Cost;
+}
+
+export interface ModelTiming {
+  model_id: string;
+  turns: number;
+  seconds: number;
+  pi_startup: number;
+  model: number;
+  tools: number;
+  pi_other: number;
+  state_check: number;
+  launcher: number;
+  responses: number;
+  costed_responses: number;
+}
+
+export interface TournamentRuntime {
+  attempts: AttemptRuntime[];
+  unscored_costs: { status: string; attempts: number; cost: Cost }[];
+  models: ModelTiming[];
+  attempts_without_timing: number;
 }

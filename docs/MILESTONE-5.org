@@ -202,9 +202,10 @@ after the accepted scope was complete and is recorded in the
    matrix with win, draw, loss, and sample counts. Filter by map and row
    seat, review same-seat wins in mirrored pairs, and compare Elo histories.
 
-** TODO Break down tournament cost and runtime
-   Chart cumulative estimated spend and elapsed time, show the cost of failed
-   or interrupted attempts, and summarize AI turn timings and cost coverage.
+** DONE Break down tournament cost and runtime
+   Expand Cost and runtime in =tournament view= for cumulative estimated
+   spend and attempt time, spend on failed and interrupted attempts, and
+   per-model AI turn timing and cost coverage.
 
 ** TODO Compare saved tournament runs
    Compare runs side by side by roster, seed, maps, settings, results,

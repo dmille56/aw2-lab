@@ -1,6 +1,8 @@
 """Read-only tournament views and saved replay handoffs."""
 
 import json
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from uuid import UUID
 
 from fastapi.testclient import TestClient
@@ -10,10 +12,68 @@ from test_state_validation import snapshot
 from test_tournament import event, score
 
 from aw2_lab import tournament
+from aw2_lab.ai_turn_log import InferenceCost, TurnMetrics
 from aw2_lab.api import tournament_view
+from aw2_lab.match_contract import PlayerSlot
+from aw2_lab.tournament_runtime import runtime_summary
 
 TOKEN = "tournament-test-token" * 2
 HEADERS = {"Authorization": f"Bearer {TOKEN}"}
+
+
+def test_runtime_counts_failed_and_live_attempts_and_flags_legacy_gaps(tmp_path):
+    run = event()
+    now = datetime.now(UTC)
+    run.heartbeat_at = now - timedelta(seconds=20)
+    game = run.games[0]
+    game.attempts.extend(
+        [
+            tournament.Attempt(directory="legacy", status="interrupted"),
+            tournament.Attempt(
+                directory="failed",
+                status="failed",
+                duration_seconds=20,
+                costs={PlayerSlot.SLOT_1: InferenceCost(Decimal("0.10"), reported=True)},
+                turn_metrics={
+                    PlayerSlot.SLOT_1: TurnMetrics(
+                        turns=2, seconds=12, model=5, responses=3, costed_responses=2
+                    )
+                },
+            ),
+            tournament.Attempt(
+                directory="running",
+                started_at=now - timedelta(seconds=30),
+                costs={
+                    PlayerSlot.SLOT_2: InferenceCost(
+                        Decimal("0.02"), reported=True, incomplete=True
+                    )
+                },
+                turn_metrics={},
+            ),
+        ]
+    )
+    summary = runtime_summary(run, now=now)
+    legacy, failed, active = summary["attempts"]
+    assert legacy["cumulative_seconds"] is None
+    assert failed["cumulative_seconds"] == 20
+    assert active["cumulative_seconds"] == 30 and active["runtime_partial"]
+    assert active["cumulative_cost"] == {"usd": "0.12", "reported": True, "incomplete": True}
+    assert summary["attempts_without_timing"] == 1
+    costs = {row["status"]: row["cost"] for row in summary["unscored_costs"]}
+    assert costs["failed"]["usd"] == "0.10" and not costs["interrupted"]["reported"]
+    metrics = next(row for row in summary["models"] if row["model_id"] == game.slot_1)
+    assert (
+        metrics["turns"],
+        metrics["seconds"],
+        metrics["costed_responses"],
+        metrics["responses"],
+    ) == (2, 12, 2, 3)
+
+    run.heartbeat_at = now
+    assert runtime_summary(run, now=now)["attempts"][-1]["cumulative_seconds"] == 50
+    tournament.write_report(tmp_path, run)
+    restored = tournament.read_report(tmp_path)
+    assert restored.games[0].attempts[1].turn_metrics == game.attempts[1].turn_metrics
 
 
 def test_dashboard_refreshes_and_opens_an_attempt_replay(memory, tmp_path, monkeypatch):
@@ -67,6 +127,7 @@ def test_dashboard_refreshes_and_opens_an_attempt_replay(memory, tmp_path, monke
         assert report["games"][0]["replays"] == [1]
         assert report["games"][0]["map_id"] == "sabre_range"
         assert report["initial_elo"] == 1500
+        assert len(report["runtime"]["attempts"]) == 2
         assert len(report["elo_history"]) == 10
         assert report["elo_history"][0] == {
             "game_id": run.games[0].id,

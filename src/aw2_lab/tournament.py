@@ -25,7 +25,7 @@ from uuid import UUID, uuid4
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from aw2_lab import play
-from aw2_lab.ai_turn_log import InferenceCost
+from aw2_lab.ai_turn_log import InferenceCost, TurnMetrics
 from aw2_lab.api_contract import VERIFIED_CONFIGURATION, MatchConfiguration, StateResponse
 from aw2_lab.api_validation import validate_configuration
 from aw2_lab.authorization import AuthorizationError
@@ -151,6 +151,7 @@ class Attempt(TournamentModel):
     last_action_at: AwareDatetime | None = None
     duration_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
     failure_reason: str | None = None
+    turn_metrics: dict[PlayerSlot, TurnMetrics] | None = None
 
     def observe(self, event: MatchEvent) -> None:
         if isinstance(event, CommandUpdatedEvent):
@@ -675,6 +676,7 @@ PlayGame = Callable[
         Callable[[GameResult], None],
         Callable[[PlayerSlot, InferenceCost], None],
         Callable[[MatchEvent], None],
+        Callable[[PlayerSlot, TurnMetrics], None],
     ],
     Awaitable[None],
 ]
@@ -707,9 +709,11 @@ async def run_tournament(
             directory=f"games/{game.id}/attempt-{len(game.attempts) + 1}",
             costs={},
             started_at=datetime.now(UTC),
+            turn_metrics={},
         )
         slot_costs = pending.costs
-        assert slot_costs is not None
+        turn_metrics = pending.turn_metrics
+        assert slot_costs is not None and turn_metrics is not None
         game.attempts.append(pending)
         number = sum(item.result is not None for item in tournament.games) + 1
 
@@ -736,6 +740,10 @@ async def run_tournament(
             tournament.advance()
             write_report(directory, tournament)
 
+        def record_timing(slot: PlayerSlot, metrics: TurnMetrics) -> None:
+            turn_metrics.setdefault(slot, TurnMetrics()).add(metrics)
+            write_report(directory, tournament)
+
         game_timeout = tournament.play_settings.game_timeout
         deadline = asyncio.timeout(game_timeout)
         try:
@@ -752,6 +760,7 @@ async def run_tournament(
                     record_result,
                     record_cost,
                     pending.observe,
+                    record_timing,
                 )
             if game.result is None and not stop.is_set():
                 raise TournamentError("Match runner stopped without reporting a result")
@@ -855,6 +864,7 @@ async def execute(args: argparse.Namespace, directory: Path, tournament: Tournam
         record: Callable[[GameResult], None],
         record_cost: Callable[[PlayerSlot, InferenceCost], None],
         observe: Callable[[MatchEvent], None],
+        record_timing: Callable[[PlayerSlot, TurnMetrics], None],
     ) -> None:
         match_args = argparse.Namespace(
             **(
@@ -884,6 +894,7 @@ async def execute(args: argparse.Namespace, directory: Path, tournament: Tournam
             on_ready=ready,
             on_result=lambda state: record(GameResult.from_match(state)),
             on_ai_cost=record_cost,
+            on_ai_timing=record_timing,
             on_match_event=observe,
         )
 

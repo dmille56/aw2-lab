@@ -18,7 +18,7 @@ from test_replay import saved_run
 from test_state_validation import memory as memory  # noqa: PLC0414
 
 from aw2_lab import play, tournament
-from aw2_lab.ai_turn_log import InferenceCost
+from aw2_lab.ai_turn_log import InferenceCost, TurnMetrics
 from aw2_lab.api.tournament_view import create_tournament_app
 from aw2_lab.match_contract import (
     CommandResult,
@@ -141,7 +141,7 @@ async def test_execute_passes_the_scheduled_map_to_play(tmp_path, monkeypatch):
     launch = AsyncMock()
 
     async def run_one(directory, tournament, play_game, stop):
-        await play_game(game, directory / "trial", None, None, None, None)
+        await play_game(game, directory / "trial", None, None, None, None, None)
 
     monkeypatch.setattr(tournament, "run_tournament", run_one)
     monkeypatch.setattr(play, "run", launch)
@@ -272,7 +272,7 @@ async def test_failure_and_interrupt_resume_only_unscored_games(tmp_path, capsys
     stop = asyncio.Event()
     played = []
 
-    async def play_game(game, directory, ready, record, record_cost, observe):
+    async def play_game(game, directory, ready, record, record_cost, observe, record_timing):
         match_id = uuid4()
         ready(match_id)
         played.append((game.id, directory.name, match_id))
@@ -280,6 +280,7 @@ async def test_failure_and_interrupt_resume_only_unscored_games(tmp_path, capsys
             record_cost(PlayerSlot.SLOT_1, InferenceCost(Decimal("0.01"), reported=True))
         if len(played) == 2:
             record_cost(PlayerSlot.SLOT_1, InferenceCost(Decimal("0.02"), reported=True))
+            record_timing(PlayerSlot.SLOT_1, TurnMetrics(turns=1, seconds=2, responses=1))
             raise play.PlayError("model host failed")
         if len(played) == 3:
             record_cost(PlayerSlot.SLOT_2, InferenceCost(incomplete=True))
@@ -300,6 +301,7 @@ async def test_failure_and_interrupt_resume_only_unscored_games(tmp_path, capsys
     [failed] = paused.games[1].attempts
     assert failed.status == "failed" and failed.duration_seconds >= 0
     assert failed.failure_reason == "model host failed"
+    assert failed.turn_metrics == {PlayerSlot.SLOT_1: TurnMetrics(turns=1, seconds=2, responses=1)}
     assert paused.inference_costs().total.display() == "$0.030000"
     await tournament.run_tournament(tmp_path, paused, play_game, stop)
     interrupted = paused.games[1].attempts[1]
@@ -339,7 +341,7 @@ async def test_failure_and_interrupt_resume_only_unscored_games(tmp_path, capsys
 async def test_timeout_never_awards_a_game(tmp_path):
     bracket = event(game_timeout=0.01)
 
-    async def stall(game, directory, ready, record, record_cost, observe):
+    async def stall(game, directory, ready, record, record_cost, observe, record_timing):
         record_cost(PlayerSlot.SLOT_1, InferenceCost(Decimal("0.03"), True, True))
         await asyncio.Event().wait()
 
@@ -361,7 +363,7 @@ async def test_resume_marks_abandoned_attempt_without_estimating_its_duration(tm
     game.attempts.append(tournament.Attempt(directory="abandoned", started_at=datetime.now(UTC)))
     stop = asyncio.Event()
 
-    async def stop_retry(game, directory, ready, record, record_cost, observe):
+    async def stop_retry(game, directory, ready, record, record_cost, observe, record_timing):
         assert directory.name == "attempt-2"
         stop.set()
 
@@ -428,7 +430,7 @@ async def test_heartbeat_keeps_updating_without_committed_actions(tmp_path, monk
     stop = asyncio.Event()
     ready_to_stall = asyncio.Event()
 
-    async def play_game(game, directory, ready, record, record_cost, observe):
+    async def play_game(game, directory, ready, record, record_cost, observe, record_timing):
         match_id = uuid4()
         ready(match_id)
         observe(
@@ -581,7 +583,7 @@ def test_cli_run_and_resume_reuse_saved_match_and_ai_settings(tmp_path, monkeypa
     calls = []
 
     async def scripted_match(
-        args, *, config, stop, on_ready, on_result, on_ai_cost, on_match_event
+        args, *, config, stop, on_ready, on_result, on_ai_cost, on_ai_timing, on_match_event
     ):
         calls.append((args.run_dir.name, args.model_1, args.model_2))
         assert args.thinking == "low" and args.ai_mcp_profile == "compact"
@@ -589,6 +591,7 @@ def test_cli_run_and_resume_reuse_saved_match_and_ai_settings(tmp_path, monkeypa
         match_id = uuid4()
         on_ready(match_id)
         on_ai_cost(PlayerSlot.SLOT_1, InferenceCost(Decimal("0.02"), True, True))
+        on_ai_timing(PlayerSlot.SLOT_1, TurnMetrics(turns=1, seconds=4, model=3))
         assert (
             tournament.read_report(run_directory)
             .inference_costs()
