@@ -9,11 +9,13 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from pydantic import ValidationError
+from test_replay import saved_run
+from test_state_validation import memory as memory  # noqa: PLC0414
 
 from aw2_lab import play, tournament
 from aw2_lab.ai_turn_log import InferenceCost
@@ -287,10 +289,17 @@ async def test_failure_and_interrupt_resume_only_unscored_games(tmp_path, capsys
     paused = tournament.read_report(tmp_path)
     assert paused.status == "paused"
     assert paused.games[0].result.match_id == played[0][2]
-    assert paused.games[1].attempts[0].status == "failed"
+    [completed] = paused.games[0].attempts
+    assert completed.status == "completed" and completed.duration_seconds >= 0
+    assert completed.failure_reason is None
+    [failed] = paused.games[1].attempts
+    assert failed.status == "failed" and failed.duration_seconds >= 0
+    assert failed.failure_reason == "model host failed"
     assert paused.inference_costs().total.display() == "$0.030000"
     await tournament.run_tournament(tmp_path, paused, play_game, stop)
-    assert paused.games[1].attempts[1].status == "interrupted"
+    interrupted = paused.games[1].attempts[1]
+    assert interrupted.status == "interrupted" and interrupted.duration_seconds >= 0
+    assert interrupted.failure_reason == "Tournament stopped before recording an outcome"
 
     resumed = tournament.read_report(tmp_path)
     stop.clear()
@@ -306,6 +315,7 @@ async def test_failure_and_interrupt_resume_only_unscored_games(tmp_path, capsys
     assert sum(row.wins + row.draws + row.losses for row in resumed.ratings()) == 40
     report = json.loads((tmp_path / tournament.REPORT_NAME).read_text())
     game = resumed.games[1]
+    assert game.attempts[:2] == [failed, interrupted]
     costs = resumed.inference_costs()
     assert costs.games[game.id].display() == "$0.050000 (partial)"
     assert costs.models[game.slot_2].display() == "$0.030000 (partial)"
@@ -332,9 +342,78 @@ async def test_timeout_never_awards_a_game(tmp_path):
         await tournament.run_tournament(tmp_path, bracket, stall, asyncio.Event())
     paused = tournament.read_report(tmp_path)
     assert paused.status == "paused"
-    assert paused.games[0].attempts[0].status == "timed_out"
+    [attempt] = paused.games[0].attempts
+    assert attempt.status == "timed_out" and attempt.duration_seconds >= 0.01
+    assert attempt.failure_reason == "Game timed out after 0.01 seconds"
     assert paused.inference_costs().total.display() == "$0.030000 (partial)"
     assert all(row.elo == 1500 for row in paused.ratings())
+
+
+@pytest.mark.anyio
+async def test_resume_marks_abandoned_attempt_without_estimating_its_duration(tmp_path):
+    bracket = event()
+    game = bracket.games[0]
+    game.attempts.append(tournament.Attempt(directory="abandoned", started_at=datetime.now(UTC)))
+    stop = asyncio.Event()
+
+    async def stop_retry(game, directory, ready, record, record_cost, observe):
+        assert directory.name == "attempt-2"
+        stop.set()
+
+    await tournament.run_tournament(tmp_path, bracket, stop_retry, stop)
+    paused = tournament.read_report(tmp_path)
+    abandoned, retry = paused.games[0].attempts
+    assert abandoned.status == "interrupted" and abandoned.duration_seconds is None
+    assert abandoned.failure_reason == "Previous runner stopped before recording an outcome"
+    assert retry.status == "interrupted" and retry.duration_seconds >= 0
+
+
+def test_history_lists_only_existing_logs_and_replays(memory, tmp_path, capsys):
+    directory = tmp_path / "tournament run"
+    bracket = event()
+    bracket.status = "paused"
+    finished, next_game = bracket.games[:2]
+    completed = directory / "completed"
+    failed = directory / "failed"
+    (completed / "slot_1").mkdir(parents=True)
+    (completed / "slot_2").mkdir()
+    (failed / "storage" / "checkpoints").mkdir(parents=True)
+    (failed / "match.json").write_text("{}")
+    (completed / "slot_1" / "turn-1.jsonl").touch()
+    (completed / "slot_1.token").write_text("test only")
+    saved_run(memory, completed)
+    match_id = UUID(json.loads((completed / "match.json").read_text())["match_id"])
+    finished.attempts.append(
+        tournament.Attempt(
+            directory="completed",
+            match_id=match_id,
+            status="completed",
+            duration_seconds=12.4,
+        )
+    )
+    finished.result = tournament.GameResult(match_id=match_id, outcome="draw", final_day=5)
+    next_game.attempts.append(
+        tournament.Attempt(
+            directory="failed",
+            status="failed",
+            failure_reason="model host failed",
+        )
+    )
+    tournament.write_report(directory, bracket)
+    before = (directory / tournament.REPORT_NAME).read_bytes()
+
+    tournament.main(["status", "--history", str(directory)])
+
+    output = capsys.readouterr().out
+    assert f"Next on resume · {next_game.id}" in output
+    assert "completed · 12.4s · draw · final day 5" in output
+    assert "failed · duration unavailable · model host failed" in output
+    assert f"Command journal · {completed}/storage/commands.jsonl" in output
+    assert f"slot_1 turn logs · {completed}/slot_1" in output
+    assert "slot_2 turn logs" not in output and "slot_1.token" not in output
+    assert output.count("Replay ·") == 1
+    assert f"aw2-lab replay '{completed}'" in output
+    assert (directory / tournament.REPORT_NAME).read_bytes() == before
 
 
 @pytest.mark.anyio
@@ -462,7 +541,15 @@ def test_status_is_read_only_and_runner_lock_is_exclusive(tmp_path, capsys):
     report.pop("heartbeat_at")
     report["games"][0]["attempts"][0].pop("costs")
     for attempt in report["games"][0]["attempts"]:
-        for field in ("started_at", "ready_at", "day", "active_slot", "last_action_at"):
+        for field in (
+            "started_at",
+            "ready_at",
+            "day",
+            "active_slot",
+            "last_action_at",
+            "duration_seconds",
+            "failure_reason",
+        ):
             attempt.pop(field)
     report_path.write_text(json.dumps(report))
     before_status = report_path.read_bytes()
@@ -482,7 +569,7 @@ def test_status_is_read_only_and_runner_lock_is_exclusive(tmp_path, capsys):
     assert report_path.read_bytes() == before_status
 
 
-def test_cli_run_and_resume_reuse_saved_match_and_ai_settings(tmp_path, monkeypatch):
+def test_cli_run_and_resume_reuse_saved_match_and_ai_settings(tmp_path, monkeypatch, capsys):
     config_path = tmp_path / "config.toml"
     config_path.write_text(f"size = 4\nmodels = {json.dumps(MODELS[:4])}\nday_limit = 9\n")
     run_directory = tmp_path / "tournament"
@@ -540,11 +627,13 @@ def test_cli_run_and_resume_reuse_saved_match_and_ai_settings(tmp_path, monkeypa
         )
     assert paused.value.code == 130
     config_path.unlink()
+    capsys.readouterr()
     tournament.main(["resume", str(run_directory)])
     bracket = tournament.read_report(run_directory)
     assert bracket.completed
     assert bracket.inference_costs().total.display() == "$0.420000"
     assert calls == [("attempt-1", game.slot_1, game.slot_2) for game in bracket.games]
+    assert f"Next on resume · {bracket.games[1].id}" in capsys.readouterr().out
 
 
 @pytest.mark.skipif(
@@ -622,6 +711,7 @@ async def test_live_runner_collects_result_and_issues_read_only_view(tmp_path, m
         )
     metadata = json.loads((run_directory / "match.json").read_text())
     assert metadata["match_id"] == str(results[0].match_id)
+    assert tournament.has_replay(run_directory, results[0].match_id)
     async with httpx.AsyncClient(timeout=1, trust_env=False) as client:
         with pytest.raises(httpx.ConnectError):
             await client.get(metadata["base_url"] + "/health")

@@ -211,6 +211,7 @@ CO powers on, 1,000 income per property, and no capture limit.
 aw2-lab tournament run tournament.toml --open-browser
 aw2-lab tournament status /path/to/run
 aw2-lab tournament status --watch /path/to/run
+aw2-lab tournament status --history /path/to/run
 aw2-lab tournament resume /path/to/run
 ```
 
@@ -257,6 +258,13 @@ publishes a heartbeat every five seconds. The display flags a heartbeat as
 stale after 15 seconds and reports when no action has committed within the
 configured AI turn timeout. Watch exits when the tournament pauses or completes.
 Ctrl-C exits the watcher independently of the tournament runner.
+
+Use `status --history` to see each started game and its attempts, including
+recorded durations, outcomes, and failure reasons. The history lists local
+command journals and AI log directories where present, and prints an
+`aw2-lab replay` command for attempts with saved checkpoints. Older attempts
+and attempts abandoned by an unexpected runner exit may have no recorded duration.
+Paused status and `resume` identify the first unscored game.
 
 Ctrl-C, a host or emulator error, a timeout, or an unverified AW2 result pauses
 the run. `resume` starts the first unscored game over and preserves previous

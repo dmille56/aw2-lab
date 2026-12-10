@@ -187,9 +187,10 @@ after the accepted scope was complete and is recorded in the
    A five-second runner heartbeat and separate action timer distinguish a
    stale runner from a game that has gone an AI turn timeout without progress.
 
-** TODO Record game and attempt history
-   Record attempt duration, outcome, and failure reason. Show the next game
-   on resume and provide access to available logs and saved replays.
+** DONE Record game and attempt history
+   Use =tournament status --history= to see recorded durations, outcomes,
+   failure reasons, and paths to available logs and saved replays. Paused
+   status and resume show the next game.
 
 ** TODO Add a persistent local tournament view
    Show live progress, group standings, the playoff bracket, seed tiebreaks,

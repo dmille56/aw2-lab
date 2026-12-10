@@ -9,6 +9,7 @@ import json
 import os
 import random
 import secrets
+import shlex
 import shutil
 import sys
 import tempfile
@@ -17,7 +18,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from time import sleep
+from time import monotonic, sleep
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -27,6 +28,9 @@ from aw2_lab import play
 from aw2_lab.ai_turn_log import InferenceCost
 from aw2_lab.api_contract import VERIFIED_CONFIGURATION, MatchConfiguration, StateResponse
 from aw2_lab.api_validation import validate_configuration
+from aw2_lab.authorization import AuthorizationError
+from aw2_lab.checkpoint import CheckpointError
+from aw2_lab.checkpoint_store import CheckpointStore
 from aw2_lab.map_catalog import MAPS_BY_ID, MapId
 from aw2_lab.match_contract import CoId, CommandStatus, MatchLifecycle, PlayerSlot
 from aw2_lab.match_events import CommandUpdatedEvent, MatchEvent
@@ -145,6 +149,8 @@ class Attempt(TournamentModel):
     day: int | None = None
     active_slot: int | None = Field(default=None, ge=1, le=2)
     last_action_at: AwareDatetime | None = None
+    duration_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
+    failure_reason: str | None = None
 
     def observe(self, event: MatchEvent) -> None:
         if isinstance(event, CommandUpdatedEvent):
@@ -225,6 +231,10 @@ class Tournament(TournamentModel):
     @property
     def completed(self) -> bool:
         return self.status == "completed"
+
+    @property
+    def next_game(self) -> Game | None:
+        return next((game for game in self.games if game.result is None), None)
 
     @property
     def game_count(self) -> int:
@@ -485,6 +495,11 @@ def podium(series: dict[str, SeriesStanding]) -> dict[str, str]:
     return {}
 
 
+def game_matchup(tournament: Tournament, game: Game) -> str:
+    map_id = game.map or tournament.match_configuration.map_id
+    return f"{game.id} · {map_id} · {game.slot_1} vs. {game.slot_2}"
+
+
 def show_live_status(tournament: Tournament) -> None:
     count = sum(game.result is not None for game in tournament.games)
     lines = [f"Tournament {tournament.status} · {count}/{tournament.game_count} games"]
@@ -508,11 +523,10 @@ def show_live_status(tournament: Tournament) -> None:
             )
             lines.append(f"Runner heartbeat · {elapsed(heartbeat)} ago{freshness}")
 
-        game = next((game for game in tournament.games if game.result is None), None)
+        game = tournament.next_game
         if game and game.attempts and game.attempts[-1].status == "running":
             attempt = game.attempts[-1]
-            map_id = game.map or tournament.match_configuration.map_id
-            lines.append(f"Active game · {game.id} · {map_id} · {game.slot_1} vs. {game.slot_2}")
+            lines.append(f"Active game · {game_matchup(tournament, game)}")
             if attempt.day is not None and attempt.active_slot is not None:
                 turn = game.slot_1 if attempt.active_slot == 1 else game.slot_2
                 lines.append(f"Day {attempt.day} · slot {attempt.active_slot} {turn} to play")
@@ -525,6 +539,8 @@ def show_live_status(tournament: Tournament) -> None:
             progress = last_action or attempt.ready_at
             if progress and age(progress) >= tournament.play_settings.ai_turn_timeout:
                 lines.append("Game progress · no committed action within the AI turn timeout")
+    elif tournament.status == "paused" and (game := tournament.next_game) is not None:
+        lines.append(f"Next on resume · {game_matchup(tournament, game)}")
     print("\n".join(lines), flush=True)
 
 
@@ -575,6 +591,55 @@ def watch_status(directory: Path) -> None:
         return
 
 
+def has_replay(directory: Path, match_id: UUID | None) -> bool:
+    try:
+        metadata = json.loads((directory / "match.json").read_text())
+        recorded_id = UUID(str(metadata["match_id"]))
+        pointer = CheckpointStore(directory / "storage" / "checkpoints").current()
+    except CheckpointError, OSError, ValueError, KeyError, TypeError:
+        return False
+    return (
+        pointer is not None and pointer.match_id == recorded_id and match_id in (None, recorded_id)
+    )
+
+
+def show_history(directory: Path, tournament: Tournament) -> None:
+    show_live_status(tournament)
+    root = directory.resolve()
+    if not any(game.attempts for game in tournament.games):
+        print("No game attempts recorded")
+        return
+    for game in tournament.games:
+        if not game.attempts:
+            continue
+        print(game_matchup(tournament, game))
+        for number, attempt in enumerate(game.attempts, 1):
+            duration = attempt.duration_seconds
+            elapsed = f"{duration:.1f}s" if duration is not None else "duration unavailable"
+            details = [attempt.status.replace("_", " "), elapsed]
+            result = game.result
+            if result is not None and result.match_id == attempt.match_id:
+                details.append(f"{game.winner} won" if game.winner else "draw")
+                if result.final_day is not None:
+                    details.append(f"final day {result.final_day}")
+            if attempt.failure_reason:
+                details.append(attempt.failure_reason)
+            print(f"  Attempt {number} · " + " · ".join(details))
+            path = (root / attempt.directory).resolve()
+            if not path.is_relative_to(root) or path == root or not path.is_dir():
+                continue
+            print(f"    Directory · {path}")
+            journal = path / "storage" / "commands.jsonl"
+            if journal.is_file():
+                print(f"    Command journal · {journal}")
+            for slot in (PlayerSlot.SLOT_1, PlayerSlot.SLOT_2):
+                logs = path / slot.value
+                if any(log.is_file() for log in logs.glob("turn-*.jsonl")):
+                    print(f"    {slot.value} turn logs · {logs}")
+            if has_replay(path, attempt.match_id):
+                print(f"    Replay · aw2-lab replay {shlex.quote(str(path))}")
+
+
 @contextmanager
 def lock_run(directory: Path) -> Iterator[None]:
     with (directory / ".runner.lock").open("a") as lock:
@@ -598,6 +663,14 @@ PlayGame = Callable[
 ]
 
 
+def attempt_failure_reason(error: Exception) -> str:
+    if isinstance(error, (play.PlayError, SDKError, CheckpointError, AuthorizationError)):
+        return str(error) or type(error).__name__
+    if isinstance(error, OSError) and error.strerror:
+        return f"{type(error).__name__}: {error.strerror}"
+    return type(error).__name__
+
+
 async def run_tournament(
     directory: Path, tournament: Tournament, play_game: PlayGame, stop: asyncio.Event
 ) -> None:
@@ -609,8 +682,10 @@ async def run_tournament(
         for attempt in game.attempts:
             if attempt.status == "running":
                 attempt.status = "interrupted"
+                attempt.failure_reason = "Previous runner stopped before recording an outcome"
 
     async def run_game(game: Game) -> None:
+        started = monotonic()
         pending = Attempt(
             directory=f"games/{game.id}/attempt-{len(game.attempts) + 1}",
             costs={},
@@ -619,14 +694,7 @@ async def run_tournament(
         slot_costs = pending.costs
         assert slot_costs is not None
         game.attempts.append(pending)
-        write_report(directory, tournament)
         number = sum(item.result is not None for item in tournament.games) + 1
-        total = tournament.game_count
-        print(
-            f"Game {number}/{total} · {game.id} · {game.map or tournament.match_configuration.map_id} · "
-            f"slot 1 {game.slot_1} vs. slot 2 {game.slot_2}",
-            flush=True,
-        )
 
         def match_ready(match_id: UUID) -> None:
             pending.match_id = match_id
@@ -646,12 +714,20 @@ async def run_tournament(
             if game.result is not None or result.match_id != pending.match_id:
                 raise TournamentError("Result does not match the active unscored game")
             pending.status = "completed"
+            pending.duration_seconds = monotonic() - started
             game.result = result
             tournament.advance()
             write_report(directory, tournament)
 
+        game_timeout = tournament.play_settings.game_timeout
+        deadline = asyncio.timeout(game_timeout)
         try:
-            async with asyncio.timeout(tournament.play_settings.game_timeout):
+            write_report(directory, tournament)
+            print(
+                f"Game {number}/{tournament.game_count} · {game_matchup(tournament, game)}",
+                flush=True,
+            )
+            async with deadline:
                 await play_game(
                     game,
                     directory / pending.directory,
@@ -662,23 +738,25 @@ async def run_tournament(
                 )
             if game.result is None and not stop.is_set():
                 raise TournamentError("Match runner stopped without reporting a result")
-        except TimeoutError:
-            if game.result is None:
-                pending.status = "timed_out"
-            raise TournamentError(
-                f"Game timed out. Inspect {directory / pending.directory}"
-            ) from None
-        except asyncio.CancelledError, KeyboardInterrupt:
-            if game.result is None:
-                pending.status = "interrupted"
-            raise
-        except Exception:
+        except Exception as error:
+            if isinstance(error, TimeoutError) and deadline.expired():
+                reason = f"Game timed out after {game_timeout:g} seconds"
+                if game.result is None:
+                    pending.status = "timed_out"
+                    pending.failure_reason = reason
+                raise TournamentError(
+                    f"{reason}. Inspect {directory / pending.directory}"
+                ) from None
             if game.result is None:
                 pending.status = "failed"
+                pending.failure_reason = attempt_failure_reason(error)
             raise
         finally:
-            if game.result is None and pending.status == "running":
+            if pending.duration_seconds is None:
+                pending.duration_seconds = monotonic() - started
+            if pending.status == "running":
                 pending.status = "interrupted"
+                pending.failure_reason = "Tournament stopped before recording an outcome"
             if game.result is not None:
                 write_report(directory, tournament)
                 print(f"Result · {game.winner or 'draw'}", flush=True)
@@ -686,7 +764,9 @@ async def run_tournament(
 
     async def run_games() -> None:
         while not stop.is_set() and not tournament.completed:
-            game = next(item for item in tournament.games if item.result is None)
+            game = tournament.next_game
+            if game is None:
+                raise TournamentError("No unscored game is scheduled for this tournament")
             await run_game(game)
 
     runner = asyncio.create_task(run_games())
@@ -724,7 +804,11 @@ def parser() -> argparse.ArgumentParser:
     resume.add_argument("directory", type=Path)
     status = commands.add_parser("status", help="show the saved tournament report")
     status.add_argument("directory", type=Path)
-    status.add_argument("--watch", action="store_true", help="refresh until paused or completed")
+    status_view = status.add_mutually_exclusive_group()
+    status_view.add_argument(
+        "--watch", action="store_true", help="refresh until paused or completed"
+    )
+    status_view.add_argument("--history", action="store_true", help="show games and attempts")
     for command in (run, resume):
         play.add_runtime_arguments(command)
         command.add_argument("--open-browser", action="store_true", help="open each live game")
@@ -794,6 +878,8 @@ def main(argv: list[str] | None = None) -> None:
             directory = args.directory.expanduser()
             if args.watch:
                 watch_status(directory)
+            elif args.history:
+                show_history(directory, read_report(directory))
             else:
                 show_status(read_report(directory))
             return
@@ -825,6 +911,12 @@ def main(argv: list[str] | None = None) -> None:
                 preflight(args)
             print(f"Tournament report · {directory / REPORT_NAME}", flush=True)
             show_status(tournament)
+            if (
+                args.command == "resume"
+                and tournament.status == "running"
+                and (game := tournament.next_game) is not None
+            ):
+                print(f"Next on resume · {game_matchup(tournament, game)}", flush=True)
             try:
                 asyncio.run(execute(args, directory, tournament))
             except play.PlayError, SDKError, OSError, ValueError:
