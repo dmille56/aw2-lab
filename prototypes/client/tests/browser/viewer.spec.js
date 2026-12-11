@@ -312,7 +312,9 @@ test("shows match facts together and explains unavailable observations", async (
   page,
 }) => {
   await upload(page, fixture);
-  const values = page.locator("#match dl dd");
+  // Scope to the match-details facts list; the player HUD also renders
+  // definition lists inside the match card.
+  const values = page.locator("#match .match-details dl dd");
   await expect(values).toHaveText([
     "playable",
     "1",
