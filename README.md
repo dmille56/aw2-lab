@@ -141,8 +141,12 @@ them. **AI log for this turn** shows recorded assistant text and thinking for
 the selected turn.
 
 When available, **AI models and inference costs** shows each AI player's
-reported models (or the saved configured model), estimated USD spending, and
-the match total. Replay labels known costs as partial when data is missing.
+reported models (or the saved configured model), configured thinking level,
+and estimated USD spending. Replay labels known costs as partial when data is
+missing and shows an unavailable thinking level when the setting was not saved.
+Live play and tournament boards show the configured models and thinking levels
+under **AI match settings**. Tournament summaries and run comparisons show the
+recorded tournament setting.
 
 Replay reads the saved journal and checkpoints and uses the ROM's lookup
 tables to decode each selected position. It runs without mGBA or Pi and leaves

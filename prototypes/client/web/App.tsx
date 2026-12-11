@@ -616,6 +616,26 @@ export function App() {
             {replay?.timeline?.ai_usage && (
               <ReplayAIUsagePanel usage={replay.timeline.ai_usage} />
             )}
+            {!replay &&
+              snapshot &&
+              view.connected &&
+              !!view.aiPlayers?.length && (
+                <ReplayAIUsagePanel
+                  heading="AI match settings"
+                  usage={{
+                    estimated_cost: null,
+                    players: view.aiPlayers.map(
+                      ({ slot, model, thinking }) => ({
+                        slot,
+                        models: [model],
+                        thinking,
+                        configured_model: true,
+                        estimated_cost: null,
+                      }),
+                    ),
+                  }}
+                />
+              )}
             <section id="match" className="card" hidden={!snapshot}>
               <h2 id="match-title">
                 {snapshot

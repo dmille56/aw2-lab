@@ -113,6 +113,7 @@ test("places the saved-match timeline directly below the map", async ({
               models: ["provider/first", "provider/second"],
               configured_model: false,
               estimated_cost: "$0.003000",
+              thinking: "high",
             },
             {
               slot: "slot_2",
@@ -142,6 +143,7 @@ test("places the saved-match timeline directly below the map", async ({
     usage.getByText("$0.003000 (partial)", { exact: true }),
   ).toBeVisible();
   const firstPlayer = usage.getByRole("listitem").first();
+  await expect(firstPlayer.getByText("high", { exact: true })).toBeVisible();
   await expect(
     firstPlayer.getByText("provider/first", { exact: true }),
   ).toBeVisible();
@@ -152,6 +154,9 @@ test("places the saved-match timeline directly below the map", async ({
     firstPlayer.getByText("$0.003000", { exact: true }),
   ).toBeVisible();
   const secondPlayer = usage.getByRole("listitem").last();
+  await expect(
+    secondPlayer.getByText("Unavailable", { exact: true }),
+  ).toBeVisible();
   await expect(
     secondPlayer.getByText("provider/configured", { exact: true }),
   ).toBeVisible();
@@ -3573,6 +3578,21 @@ test("claims a local launch link once and connects without persisting its creden
     "1",
   );
   let claims = 0;
+  await page.route("**/v1/matches/*/identity", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      headers: { ...response.headers(), "X-AW2-AI-Settings": "1" },
+    });
+  });
+  await page.route("**/local-launch/matches/*/ai-settings", async (route) => {
+    expect(route.request().headers().authorization).toBe(`Bearer ${token}`);
+    await route.fulfill({
+      json: {
+        players: [{ slot: "slot_2", model: "provider/rival", thinking: "off" }],
+      },
+    });
+  });
   await page.route("**/local-launch/claim", async (route) => {
     claims++;
     expect(new URL(page.url()).hash).toBe("");
@@ -3584,6 +3604,12 @@ test("claims a local launch link once and connects without persisting its creden
   await page.goto("/client/#launch=" + "t".repeat(40));
   await expect(page.locator("#connection")).toContainText("Live");
   await expect(page.locator("#board-turn")).toContainText("Your turn");
+  const settings = page.getByRole("region", { name: "AI match settings" });
+  await expect(settings.getByText("Player 2", { exact: true })).toBeVisible();
+  await expect(
+    settings.getByText("provider/rival", { exact: true }),
+  ).toBeVisible();
+  await expect(settings.getByText("off", { exact: true })).toBeVisible();
   await expect(page.locator("#token")).toHaveValue("");
   expect(new URL(page.url()).hash).toBe("");
   expect(

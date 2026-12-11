@@ -545,6 +545,7 @@ def test_status_is_read_only_and_runner_lock_is_exclusive(tmp_path, capsys):
     tournament.write_report(tmp_path, bracket)
     report_path = tmp_path / tournament.REPORT_NAME
     report = json.loads(report_path.read_text())
+    report["play_settings"].pop("thinking")
     report.pop("heartbeat_at")
     report["games"][0]["attempts"][0].pop("costs")
     for attempt in report["games"][0]["attempts"]:
@@ -569,6 +570,7 @@ def test_status_is_read_only_and_runner_lock_is_exclusive(tmp_path, capsys):
         tournament.main(["status", str(tmp_path)])
     output = capsys.readouterr().out
     assert "0/14 games" in output
+    assert "AI thinking level · Unavailable" in output
     assert "Runner heartbeat · unavailable" in output
     assert "Tournament inference cost (estimated USD) · $0.010000 (partial)" in output
     assert f"Model {game.slot_2} · unavailable" in output
@@ -668,6 +670,8 @@ async def test_live_runner_collects_result_and_issues_read_only_view(tmp_path, m
             "true",
             "--model",
             MODELS[0],
+            "--thinking",
+            "high",
             "--no-browser",
         ]
     )
@@ -700,6 +704,18 @@ async def test_live_runner_collects_result_and_issues_read_only_view(tmp_path, m
                 claim = await viewer.post("/local-launch/claim", json={"ticket": ticket})
                 assert claim.status_code == 200 and claim.json()["match_id"] == str(match_id)
                 viewer.headers["Authorization"] = f"Bearer {claim.json()['token']}"
+                identity = await viewer.get(f"/v1/matches/{match_id}/identity")
+                assert identity.headers["x-aw2-ai-settings"] == "1"
+                endpoint = f"/local-launch/matches/{match_id}/ai-settings"
+                assert (await viewer.get(endpoint)).json() == {
+                    "players": [
+                        {"slot": player.value, "model": MODELS[0], "thinking": "high"}
+                        for player in (PlayerSlot.SLOT_1, PlayerSlot.SLOT_2)
+                    ]
+                }
+                assert (
+                    await viewer.get(endpoint, headers={"Authorization": ""})
+                ).status_code == 401
                 assert (await viewer.get(f"/v1/matches/{match_id}/state")).status_code == 200
                 assert (await viewer.post(f"/v1/matches/{match_id}/commands")).status_code == 403
             watch_verified.set()

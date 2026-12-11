@@ -38,17 +38,24 @@ type ReplayAIUsage = {
     models: string[];
     configured_model: boolean;
     estimated_cost: string | null;
+    thinking?: string | null;
   }[];
   estimated_cost: string | null;
 };
 
-export function ReplayAIUsagePanel({ usage }: { usage: ReplayAIUsage }) {
+export function ReplayAIUsagePanel({
+  usage,
+  heading = "AI models and inference costs",
+}: {
+  usage: ReplayAIUsage;
+  heading?: string;
+}) {
   return (
     <section
       className="card replay-ai-usage"
       aria-labelledby="replay-ai-heading"
     >
-      <h2 id="replay-ai-heading">AI models and inference costs</h2>
+      <h2 id="replay-ai-heading">{heading}</h2>
       {usage.estimated_cost && (
         <p className="replay-ai-total">
           <span>Match total (estimated USD)</span>
@@ -75,6 +82,10 @@ export function ReplayAIUsagePanel({ usage }: { usage: ReplayAIUsage }) {
                 )}
               </div>
             )}
+            <p className="replay-ai-cost">
+              <span className="replay-ai-label">Thinking level</span>
+              <strong>{player.thinking ?? "Unavailable"}</strong>
+            </p>
             {player.estimated_cost && (
               <p className="replay-ai-cost">
                 <span className="replay-ai-label">Estimated USD</span>

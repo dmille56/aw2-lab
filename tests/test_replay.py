@@ -179,7 +179,8 @@ def test_replay_timeline_reports_models_and_partial_costs(memory, tmp_path):
     match_file = tmp_path / "match.json"
     metadata = json.loads(match_file.read_text())
     metadata["host_settings"] = {
-        "models": {"slot_1": "provider/fallback", "slot_2": "provider/model-only"}
+        "models": {"slot_1": "provider/fallback", "slot_2": "provider/model-only"},
+        "thinking": "high",
     }
     match_file.write_text(json.dumps(metadata))
     (tmp_path / "operator").write_text("private-operator")
@@ -229,10 +230,12 @@ def test_replay_timeline_reports_models_and_partial_costs(memory, tmp_path):
     ]
     assert first_player["configured_model"] is False
     assert first_player["estimated_cost"] == "$0.003000 (partial)"
+    assert first_player["thinking"] == "high"
     assert second_player["slot"] == "slot_2"
     assert second_player["models"] == ["provider/model-only"]
     assert second_player["configured_model"] is True
     assert second_player["estimated_cost"] is None
+    assert second_player["thinking"] == "high"
 
 
 def test_replay_cost_can_be_reported_without_a_model(tmp_path):
@@ -248,6 +251,7 @@ def test_replay_cost_can_be_reported_without_a_model(tmp_path):
     usage = read_ai_usage(tmp_path, match, {}, {1: "slot_2"}, 1)
     assert usage is not None
     assert usage.estimated_cost == "$0.000000"
+    assert usage.players[0].thinking is None
     assert usage.players[0].estimated_cost == "$0.000000"
     assert usage.players[0].models == ()
 

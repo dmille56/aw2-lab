@@ -34,6 +34,7 @@ from aw2_lab.checkpoint_store import CheckpointStore
 from aw2_lab.map_catalog import MAPS_BY_ID, MapId
 from aw2_lab.match_contract import CoId, CommandStatus, MatchLifecycle, PlayerSlot
 from aw2_lab.match_events import CommandUpdatedEvent, MatchEvent
+from aw2_lab.play_resume import DEFAULT_THINKING, Thinking
 from aw2_lab.sdk import SDKError
 from aw2_lab.state_model import VersusOutcome
 from aw2_lab.storage import resolve_storage_root
@@ -99,7 +100,7 @@ class TournamentConfig(TournamentModel):
 
 
 class PlaySettings(TournamentModel):
-    thinking: Literal["off", "minimal", "low", "medium", "high", "xhigh", "max"] = "medium"
+    thinking: Thinking | None = None
     ai_mcp_profile: BriefFormat = "standard"
     sandbox_pi: bool = False
     ai_turn_timeout: Annotated[float, Field(gt=0, lt=86400)] = 600
@@ -293,7 +294,9 @@ class Tournament(TournamentModel):
         return cls(
             config=config,
             match_configuration=config.match_configuration(),
-            play_settings=settings,
+            play_settings=settings
+            if settings.thinking is not None
+            else settings.model_copy(update={"thinking": DEFAULT_THINKING}),
             groups=groups,
             games=games,
         )
@@ -516,6 +519,7 @@ def game_matchup(tournament: Tournament, game: Game) -> str:
 def show_live_status(tournament: Tournament) -> None:
     count = sum(game.result is not None for game in tournament.games)
     lines = [f"Tournament {tournament.status} · {count}/{tournament.game_count} games"]
+    lines.append(f"AI thinking level · {tournament.play_settings.thinking or 'Unavailable'}")
     if tournament.status == "running":
         now = datetime.now(UTC)
 
@@ -859,6 +863,7 @@ async def execute(args: argparse.Namespace, directory: Path, tournament: Tournam
     config = validate_configuration(tournament.match_configuration)
     stop = asyncio.Event()
     settings = tournament.play_settings.model_dump(exclude={"game_timeout"})
+    settings["thinking"] = tournament.play_settings.thinking or DEFAULT_THINKING
 
     async def play_game(
         game: Game,

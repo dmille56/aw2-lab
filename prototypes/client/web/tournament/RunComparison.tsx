@@ -33,7 +33,7 @@ function describeRun(run: ComparisonRun): Record<string, string> {
     Fog: onOff(rules.fog),
     "CO powers": onOff(rules.co_powers),
     "Income per property": String(rules.income_per_property),
-    Thinking: settings.thinking,
+    "AI thinking level": settings.thinking ?? "Unavailable",
     "AI tool profile": settings.ai_mcp_profile,
     "Pi sandbox": onOff(settings.sandbox_pi),
     "AI turn timeout (s)": String(settings.ai_turn_timeout),

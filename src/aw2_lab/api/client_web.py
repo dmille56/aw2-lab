@@ -19,7 +19,7 @@ def configure_client(
         allow_origins=["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"],
         allow_methods=["GET", "POST"],
         allow_headers=["Authorization"],
-        expose_headers=["X-AW2-Match-ID", "X-AW2-Revision", "X-AW2-Frame"],
+        expose_headers=["X-AW2-Match-ID", "X-AW2-Revision", "X-AW2-Frame", "X-AW2-AI-Settings"],
     )
     directory = assets or Path(
         os.environ.get("AW2_CLIENT_DIST", Path.cwd() / "prototypes/client/dist")

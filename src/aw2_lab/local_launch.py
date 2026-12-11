@@ -8,19 +8,48 @@ from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from aw2_lab.api.v1 import Caller, Service
+from aw2_lab.play_resume import HostSettings
 
 
 class LocalLaunch:
-    def __init__(self, app: FastAPI, base_url: str, operator: str) -> None:
+    def __init__(
+        self,
+        app: FastAPI,
+        base_url: str,
+        operator: str,
+        *,
+        host_settings: HostSettings | None = None,
+    ) -> None:
         self.base_url = base_url
         self.operator = operator
         self.watch_token = secrets.token_urlsafe(32)
         self.match_id: UUID | None = None
+        self.host_settings = host_settings
         self.tickets: dict[str, tuple[str, float]] = {}
         app.add_middleware(WatchAccess, launch=self)
         app.add_api_route("/local-launch/claim", self.claim, methods=["POST"])
         app.add_api_route("/local-launch/watch/{match_id}", self.watch_link, methods=["POST"])
+        app.add_api_route(
+            "/local-launch/matches/{match_id}/ai-settings", self.ai_settings, methods=["GET"]
+        )
+
+    async def ai_settings(self, match_id: UUID, matches: Service, caller: Caller) -> JSONResponse:
+        if match_id != self.match_id:
+            raise HTTPException(404, "Match is no longer available")
+        await matches.inspect(caller, match_id)
+        settings = self.host_settings
+        players = (
+            [
+                {"slot": slot, "model": model, "thinking": settings.thinking}
+                for slot, model in settings.models.items()
+            ]
+            if settings
+            else []
+        )
+        return JSONResponse({"players": players}, headers={"Cache-Control": "no-store"})
 
     def browser_url(self, token: str) -> str:
         now = time.monotonic()
@@ -84,6 +113,7 @@ class WatchAccess:
                 prefix = f"/v1/matches/{self.launch.match_id}"
                 allowed = {
                     "/v1/capabilities",
+                    f"/local-launch/matches/{self.launch.match_id}/ai-settings",
                     *(
                         prefix + p
                         for p in (
@@ -108,4 +138,23 @@ class WatchAccess:
                 scope["headers"] = [(k, v) for k, v in headers if k != b"authorization"] + [
                     (b"authorization", f"Bearer {self.launch.operator}".encode()),
                 ]
+            settings = self.launch.host_settings
+            if (
+                settings
+                and settings.models
+                and self.launch.match_id
+                and scope["method"] == "GET"
+                and scope["path"] == f"/v1/matches/{self.launch.match_id}/identity"
+            ):
+
+                async def advertise_settings(message: Message) -> None:
+                    if message["type"] == "http.response.start" and message["status"] == 200:
+                        message = {
+                            **message,
+                            "headers": [*message.get("headers", []), (b"x-aw2-ai-settings", b"1")],
+                        }
+                    await send(message)
+
+                await self.app(scope, receive, advertise_settings)
+                return
         await self.app(scope, receive, send)

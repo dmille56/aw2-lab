@@ -58,6 +58,7 @@ export interface TournamentSnapshot {
   bracket: Series[];
   podium: Partial<Record<"first" | "second" | "third", string>>;
   initial_elo: number;
+  thinking: string | null;
   elo_history: EloUpdate[];
   runtime: TournamentRuntime;
   games: Game[];
@@ -85,7 +86,7 @@ export interface ComparisonRun {
   co: string;
   rules: components["schemas"]["RuleConfiguration"];
   settings: {
-    thinking: string;
+    thinking: string | null;
     ai_mcp_profile: string;
     sandbox_pi: boolean;
     ai_turn_timeout: number;

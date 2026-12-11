@@ -214,7 +214,7 @@ after the accepted scope was complete and is recorded in the
 
 * Match viewing follow-up
 
-** TODO Show the configured AI thinking level in match views
+** DONE Show the configured AI thinking level in match views
    Use the thinking level recorded in match and tournament settings. Show it
    alongside the AI model for each AI-controlled seat in live play, tournament
    match views, and saved replays. Surface it in tournament summaries and run

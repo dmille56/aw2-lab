@@ -137,6 +137,7 @@ function TournamentProgress({
         </p>
       )}
       <div id="activity">
+        <span>AI thinking level · {data.thinking ?? "Unavailable"}</span>
         {data.status === "running" && (
           <span className={stale ? "warning" : undefined}>
             {heartbeat

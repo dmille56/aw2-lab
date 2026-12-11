@@ -171,6 +171,7 @@ def test_dashboard_refreshes_and_opens_an_attempt_replay(memory, tmp_path, monke
         assert report["games"][0]["replays"] == [1]
         assert report["games"][0]["map_id"] == "sabre_range"
         assert report["initial_elo"] == 1500
+        assert report["thinking"] == "medium"
         assert len(report["runtime"]["attempts"]) == 2
         assert len(report["elo_history"]) == 10
         assert report["elo_history"][0] == {

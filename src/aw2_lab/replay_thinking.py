@@ -9,16 +9,18 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
-from pydantic import ConfigDict
+from pydantic import ConfigDict, TypeAdapter, ValidationError
 
 from aw2_lab.ai_turn_log import InferenceCost
 from aw2_lab.match_contract import ContractModel, PlayerSlot
+from aw2_lab.play_resume import Thinking
 
 TURN_BRIEF_MARKER = "\nCurrent turn brief: "
 _LOG_NAME = re.compile(r"turn-[1-9][0-9]*\.jsonl")
 _INDEX_BYTES = 256 * 1024
 _LOG_BYTES = 16 * 1024 * 1024
 _TEXT_LIMIT = 64 * 1024
+_THINKING: TypeAdapter[Thinking] = TypeAdapter(Thinking)
 
 
 class ReplayThinking(ContractModel):
@@ -40,6 +42,7 @@ class ReplayAIPlayer(ContractModel):
     models: tuple[str, ...] = ()
     configured_model: bool = False
     estimated_cost: str | None = None
+    thinking: Thinking | None = None
 
 
 class ReplayAIUsage(ContractModel):
@@ -187,6 +190,12 @@ def read_ai_usage(
 ) -> ReplayAIUsage | None:
     settings = saved_metadata.get("host_settings")
     configured = settings.get("models") if isinstance(settings, dict) else None
+    thinking = None
+    if isinstance(settings, dict):
+        try:
+            thinking = _THINKING.validate_python(settings.get("thinking"))
+        except ValidationError:
+            pass
     players = []
     total = InferenceCost()
     credentials = _run_credentials(root)
@@ -218,15 +227,15 @@ def read_ai_usage(
         cost.incomplete |= not cost.reported or bool(expected - logged_revisions)
         total.add(cost)
         model_names = sorted(models) if models else [fallback] if fallback else []
-        if model_names or cost.reported:
-            players.append(
-                ReplayAIPlayer(
-                    slot=slot,
-                    models=tuple(redact_log_text(name, credentials) for name in model_names),
-                    configured_model=not models and fallback is not None,
-                    estimated_cost=cost.display() if cost.reported else None,
-                )
+        players.append(
+            ReplayAIPlayer(
+                slot=slot,
+                models=tuple(redact_log_text(name, credentials) for name in model_names),
+                configured_model=not models and fallback is not None,
+                estimated_cost=cost.display() if cost.reported else None,
+                thinking=thinking,
             )
+        )
     if not players:
         return None
     return ReplayAIUsage(

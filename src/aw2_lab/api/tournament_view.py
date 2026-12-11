@@ -130,6 +130,7 @@ def snapshot(directory: Path, run: tournament.Tournament) -> dict[str, object]:
         "bracket": [pair.model_dump() for pair in series.values()],
         "podium": tournament.podium(series),
         "initial_elo": tournament.INITIAL_ELO,
+        "thinking": run.play_settings.thinking,
         "elo_history": [
             {"game_id": game_id, "ratings": ratings} for game_id, ratings in run.elo_history()
         ],

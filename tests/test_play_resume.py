@@ -99,6 +99,18 @@ async def test_resume_reuses_the_original_match_and_ai_seat(saved_match, tmp_pat
     assert (old_logs / "turn-11.jsonl").read_text() == "interrupted turn"
 
 
+def test_resume_uses_launcher_default_when_legacy_settings_have_no_thinking(saved_match, tmp_path):
+    metadata, *_ = saved_match
+    replace_private_file(
+        tmp_path / "match.json",
+        metadata.model_dump_json(exclude={"host_settings": {"thinking"}}),
+    )
+    run = load_play_run(tmp_path)
+    assert run.metadata.host_settings.thinking is None
+    args = play.resume_parser().parse_args([str(tmp_path)])
+    assert play.resume_settings(args, run).thinking == "medium"
+
+
 def test_resume_legacy_mixed_run_requires_the_original_seat(saved_match, tmp_path):
     metadata, *_ = saved_match
     replace_private_file(

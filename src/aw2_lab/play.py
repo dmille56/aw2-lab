@@ -53,6 +53,7 @@ from aw2_lab.match_contract import CO_ID_VALUES, CommandStatus, MatchLifecycle, 
 from aw2_lab.match_events import EventSubscription, MatchEvent, MatchUpdatedEvent, SnapshotEvent
 from aw2_lab.pi_sandbox import LocalServer, PiSandbox, sandbox_relay
 from aw2_lab.play_resume import (
+    DEFAULT_THINKING,
     HostSettings,
     ResumeError,
     RunMetadata,
@@ -241,7 +242,7 @@ def add_ai_arguments(result: argparse.ArgumentParser, *, resuming: bool = False)
     result.add_argument(
         "--thinking",
         choices=("off", "minimal", "low", "medium", "high", "xhigh", "max"),
-        default=None if resuming else "medium",
+        default=None if resuming else DEFAULT_THINKING,
     )
     result.add_argument("--ai-turn-timeout", type=positive, default=None if resuming else 600)
     result.add_argument(
@@ -822,7 +823,7 @@ def resume_settings(args: argparse.Namespace, run: SavedPlayRun) -> argparse.Nam
         "mode": mode,
         "human_slot": human_slot,
         "emulator_mode": run.manifest.emulator_mode,
-        "thinking": args.thinking or (saved.thinking if saved else "medium"),
+        "thinking": args.thinking or (saved.thinking if saved else None) or DEFAULT_THINKING,
         "ai_mcp_profile": args.ai_mcp_profile or (saved.ai_mcp_profile if saved else "standard"),
         "sandbox_pi": bool(args.sandbox_pi or (saved and saved.sandbox_pi)),
         "ai_turn_timeout": args.ai_turn_timeout or (saved.ai_turn_timeout if saved else 600),
@@ -917,7 +918,7 @@ async def _serve_run(
         configure_client(
             app, assets=args.client_dist.expanduser().resolve(), sprite_pack=args.sprite_pack
         )
-        launch = LocalLaunch(app, base_url, operator)
+        launch = LocalLaunch(app, base_url, operator, host_settings=host_settings)
         server = LocalServer(
             uvicorn.Config(app, log_level="warning", access_log=False, timeout_graceful_shutdown=5)
         )

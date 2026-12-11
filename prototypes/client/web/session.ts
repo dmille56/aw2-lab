@@ -8,6 +8,7 @@ import { MATCH_ID, validateState, type StateResponse } from "./state";
 import { validateCapabilitiesResponse } from "./capabilities";
 import type { CapabilitiesResponse } from "./capabilities";
 import { humanSlot } from "./presentation";
+import { readAIPlayers } from "./ai_settings";
 
 type GameplayAction = components["schemas"]["GameplayCommandRequest"]["action"];
 type GameplayCommandRequest = components["schemas"]["GameplayCommandRequest"];
@@ -45,6 +46,7 @@ interface Connection {
   again: boolean;
 }
 export interface ViewState {
+  aiPlayers?: ReturnType<typeof readAIPlayers>;
   snapshot: StateResponse | null;
   identity: MatchIdentity | null;
   capabilities: CapabilitiesResponse | null;
@@ -122,6 +124,7 @@ export class MatchSession {
     this.clearImage();
     this.update({
       snapshot: null,
+      aiPlayers: [],
       identity: null,
       capabilities: null,
       command: null,
@@ -152,6 +155,28 @@ export class MatchSession {
     if (optional && response.status === 404) return response;
     if (!response.ok) throw new MatchRequestError(response.status);
     return response;
+  }
+
+  private async readAISettings(c: Connection) {
+    try {
+      const base = await getApiBase();
+      const response = await fetch(
+        `${base}/local-launch/matches/${c.id}/ai-settings`,
+        {
+          headers: { Authorization: `Bearer ${c.token}` },
+          signal: requestSignal(c),
+          cache: "no-store",
+          credentials: "omit",
+          redirect: "error",
+        },
+      );
+      if (!response.ok || this.connection !== c) return;
+      const value: unknown = await response.json();
+      if (this.connection === c)
+        this.update({ aiPlayers: readAIPlayers(value) });
+    } catch {
+      // Match metadata is optional on servers started outside the local play launcher.
+    }
   }
   private async checkCapabilities(c: Connection) {
     const apiBase = await getApiBase();
@@ -318,6 +343,8 @@ export class MatchSession {
       await this.refresh(c);
       if (this.connection !== c) return;
       this.update({ ready: true });
+      if (response.headers.get("X-AW2-AI-Settings") === "1")
+        void this.readAISettings(c);
       void this.follow(c);
     } catch (error) {
       if (this.connection !== c) return;
