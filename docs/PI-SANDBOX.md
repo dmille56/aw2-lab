@@ -85,3 +85,14 @@ On 2026-12-07, Pi 1.5.2 with `openai-codex/gpt-6-luna` completed a sandboxed
 turn in a headless Bean Island match, using Pi’s existing Codex subscription
 login with `OPENAI_API_KEY` unset. The account’s Codex backend rejected
 `gpt-5.4-mini` as unavailable. Model availability depends on the subscription.
+
+## Future work
+
+TODO: support local models for sandboxed Pi seats, such as models served by
+strata or Ollama. Today the launcher only accepts `openai/MODEL` and
+`openai-codex/MODEL`, and the relay forwards Responses requests only to the
+OpenAI API or Codex endpoints. Supporting a local provider would require
+accepting a local base URL/provider prefix, deciding credential policy for
+unauthenticated local endpoints (likely no host-side key), and confirming the
+sandbox network policy still blocks the host AW2 port and external IPs while
+permitting the relay route to the local server.

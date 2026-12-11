@@ -318,6 +318,11 @@ OpenAI through a relay that holds both credentials outside Pi. The
   rejected commands, latency, and inference cost. For broader tournament
   comparisons, use multiple maps and swap sides in group-stage games. See
   [Compare AI tactics from saved positions](../README.md#compare-ai-tactics-from-saved-positions).
+- [ ] Support local models in the Pi sandbox, such as models served by strata
+  or Ollama. The sandbox currently accepts only `openai/MODEL` and
+  `openai-codex/MODEL` and relays to OpenAI endpoints; the work is tracked in
+  [MILESTONE-5.org](MILESTONE-5.org), with background in the
+  [Pi sandbox policy](PI-SANDBOX.md#future-work).
 
 ## Validation and research uncertainties
 

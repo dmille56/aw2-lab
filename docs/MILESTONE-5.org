@@ -162,6 +162,16 @@ Milestone 5 is complete, as requested. The Pi Bubblewrap investigation began
 after the accepted scope was complete and is recorded in the
 [[file:PI-SANDBOX.md][Pi sandbox policy]].
 
+** TODO Support local models in the Pi sandbox
+   The launcher only accepts =openai/MODEL= and =openai-codex/MODEL=, and the
+   relay only forwards Responses requests to OpenAI API or Codex endpoints.
+   Support local models for sandboxed Pi seats, such as models served by
+   strata or Ollama: accept a local base URL/provider prefix, decide the
+   credential policy for unauthenticated local endpoints, and confirm the
+   sandbox network policy still blocks the host AW2 port and external IPs
+   while permitting the relay route to the local server. See the TODO in
+   [[file:PI-SANDBOX.md][the Pi sandbox policy]].
+
 ** DONE Support provisioning save-dependent Versus maps safely
    Use the explicit isolated-save workflow in [[file:COLD-BOOT-RESEARCH.md::*Provision a save copy for a locked Versus map][the cold-boot guide]]. The recorder keeps the writable copy and requested-map verification reports progress/failure without changing the source save. A late write at map confirmation can load the requested map; automate and validate this safely before treating provisioning as complete.
    - Closed (2026-12-11): every checklist item below is verified with recorded
