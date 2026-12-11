@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom/vitest";
 import { Board, UnitInspector } from "../web/Board";
@@ -467,6 +474,40 @@ describe("React viewer", () => {
     } finally {
       window.localStorage.removeItem(key);
     }
+  });
+  it("groups presentation settings under a dedicated UI settings area", () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+    render(<App />);
+    const group = screen.getByText("UI settings").closest("details");
+    expect(group).not.toBeNull();
+    // The grouping is a standalone card, not part of the settings disclosure.
+    expect(group?.closest(".client-settings")).toBeNull();
+    const settings = within(group as HTMLElement);
+    expect(settings.getByLabelText("Theme")).toBeVisible();
+    expect(settings.getByLabelText("Appearance")).toBeVisible();
+    expect(
+      settings.getByRole("checkbox", { name: "Animate board artwork" }),
+    ).toBeChecked();
+    expect(settings.getByText("Interface scale (50–200%)")).toBeVisible();
+    expect(
+      settings.getByRole("button", { name: "Decrease interface scale" }),
+    ).toBeEnabled();
+    expect(settings.getByRole("button", { name: "Reset" })).toBeDisabled();
+    expect(settings.getByText("100%")).toBeVisible();
+    // Snapshot import stays outside the UI settings grouping.
+    expect(settings.queryByLabelText("Open snapshot")).toBeNull();
+    expect(screen.getByLabelText("Open snapshot")).toBeVisible();
+  });
+  it("collapses and expands the UI settings card", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+    render(<App />);
+    const summary = screen.getByText("UI settings");
+    const theme = screen.getByLabelText("Theme");
+    expect(theme).toBeVisible();
+    await userEvent.click(summary);
+    expect(theme).not.toBeVisible();
+    await userEvent.click(summary);
+    expect(theme).toBeVisible();
   });
   it("opens a snapshot and filters the rendered roster", async () => {
     vi.stubGlobal(

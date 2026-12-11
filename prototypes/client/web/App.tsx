@@ -39,23 +39,14 @@ import {
   nextPowerThresholdLabel,
   powerMeterLabel,
 } from "./co_power";
+import { UiSettings } from "./UiSettings";
 import {
   applyTheme,
   readThemePreference,
   saveThemePreference,
-  THEMES,
-  type Appearance,
-  type ThemeId,
 } from "./appearance";
-import {
-  applyUiScale,
-  readUiScale,
-  saveUiScale,
-  UI_SCALE_DEFAULT,
-  UI_SCALE_MAX,
-  UI_SCALE_MIN,
-  UI_SCALE_STEP,
-} from "./ui_scale";
+import { applyUiScale, readUiScale, saveUiScale } from "./ui_scale";
+import { readBoardAnimation, saveBoardAnimation } from "./board_animation";
 import {
   Details,
   UnitInspector,
@@ -65,8 +56,6 @@ import {
   unitName,
   type Position,
 } from "./Board";
-
-const BOARD_ANIMATION_KEY = "aw2-client-board-animation";
 
 export function App() {
   const [session] = useState(() => new MatchSession());
@@ -125,13 +114,7 @@ export function App() {
   const [boardWidth, setBoardWidth] = useState<number | null>(null);
   const [themePreference, setThemePreference] = useState(readThemePreference);
   const [uiScale, setUiScale] = useState(readUiScale);
-  const [animateBoard, setAnimateBoard] = useState(() => {
-    try {
-      return window.localStorage.getItem(BOARD_ANIMATION_KEY) !== "off";
-    } catch {
-      return true;
-    }
-  });
+  const [animateBoard, setAnimateBoard] = useState(readBoardAnimation);
   const tokenInput = useRef<HTMLInputElement>(null);
   const clearToken = () => {
     if (tokenInput.current) tokenInput.current.value = "";
@@ -291,187 +274,82 @@ export function App() {
         </div>
       </header>
       <main className={replay ? "replay-workspace" : undefined}>
-        <details className="card client-settings" open={!snapshot && !replay}>
-          <summary>
-            {replay ? "Display settings" : "Connection, display, and snapshots"}
-          </summary>
-          <section className="setup" aria-label="Open match">
-            <details
-              hidden={!!replay}
-              className="connection-settings"
-              open={!view.connected}
-            >
-              <summary>Connect to a match</summary>
-              {!replay && <Health />}
-              <form
-                id="connect"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const form = event.currentTarget,
-                    data = new FormData(form);
-                  const id = data.get("match-id"),
-                    token = data.get("token");
-                  const input = form.elements.namedItem("token");
-                  if (input instanceof HTMLInputElement) input.value = "";
-                  setLaunchError("");
-                  setSelected(null);
-                  setCargo(null);
-                  if (typeof id === "string" && typeof token === "string")
-                    void session.connect(id, token);
-                }}
-              >
-                <label>
-                  Match ID
-                  <input
-                    type="text"
-                    id="match-id"
-                    name="match-id"
-                    required
-                    autoComplete="off"
-                    spellCheck={false}
-                  />
-                </label>
-                <label>
-                  Player token
-                  <input
-                    ref={tokenInput}
-                    id="token"
-                    name="token"
-                    type="password"
-                    required
-                    autoComplete="off"
-                  />
-                </label>
-                <button type="submit">Connect</button>
-              </form>
-            </details>
-            <div className="toolbar">
-              {Object.keys(THEMES).length > 1 && (
-                <label className="appearance-setting" htmlFor="theme">
-                  Theme
-                  <select
-                    id="theme"
-                    value={themePreference.theme}
-                    onChange={(event) => {
-                      const theme = event.currentTarget.value as ThemeId;
-                      setThemePreference((preference) => ({
-                        ...preference,
-                        theme,
-                      }));
-                    }}
-                  >
-                    {Object.entries(THEMES).map(([id, definition]) => (
-                      <option key={id} value={id}>
-                        {definition.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <label className="appearance-setting" htmlFor="appearance">
-                Appearance
-                <select
-                  id="appearance"
-                  value={themePreference.appearance}
-                  onChange={(event) => {
-                    const appearance = event.currentTarget.value as Appearance;
-                    setThemePreference((preference) => ({
-                      ...preference,
-                      appearance,
-                    }));
+        {!replay && (
+          <details className="card client-settings" open={!snapshot}>
+            <summary>Connection, display, and snapshots</summary>
+            <section className="setup" aria-label="Open match">
+              <details className="connection-settings" open={!view.connected}>
+                <summary>Connect to a match</summary>
+                {!replay && <Health />}
+                <form
+                  id="connect"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const form = event.currentTarget,
+                      data = new FormData(form);
+                    const id = data.get("match-id"),
+                      token = data.get("token");
+                    const input = form.elements.namedItem("token");
+                    if (input instanceof HTMLInputElement) input.value = "";
+                    setLaunchError("");
+                    setSelected(null);
+                    setCargo(null);
+                    if (typeof id === "string" && typeof token === "string")
+                      void session.connect(id, token);
                   }}
                 >
-                  <option value="system">Use system default</option>
-                  <option value="light">Light</option>
-                  <option value="dark">Dark</option>
-                </select>
-              </label>
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={animateBoard}
-                  onChange={(event) => {
-                    const enabled = event.currentTarget.checked;
-                    setAnimateBoard(enabled);
-                    try {
-                      window.localStorage.setItem(
-                        BOARD_ANIMATION_KEY,
-                        enabled ? "on" : "off",
-                      );
-                    } catch {
-                      // Keep the setting for this visit if storage is unavailable.
-                    }
-                  }}
-                />
-                Animate board artwork
-              </label>
-              <fieldset className="ui-scale-setting">
-                <legend>Interface scale (50–200%)</legend>
-                <div>
-                  <button
-                    type="button"
-                    id="ui-scale-decrease"
-                    aria-label="Decrease interface scale"
-                    disabled={uiScale <= UI_SCALE_MIN}
-                    onClick={() =>
-                      setUiScale((scale) =>
-                        Math.max(UI_SCALE_MIN, scale - UI_SCALE_STEP),
-                      )
-                    }
-                  >
-                    −
-                  </button>
-                  <output id="ui-scale-value" aria-live="polite">
-                    {uiScale}%
-                  </output>
-                  <button
-                    type="button"
-                    id="ui-scale-increase"
-                    aria-label="Increase interface scale"
-                    disabled={uiScale >= UI_SCALE_MAX}
-                    onClick={() =>
-                      setUiScale((scale) =>
-                        Math.min(UI_SCALE_MAX, scale + UI_SCALE_STEP),
-                      )
-                    }
-                  >
-                    +
-                  </button>
-                  <button
-                    type="button"
-                    id="ui-scale-reset"
-                    disabled={uiScale === UI_SCALE_DEFAULT}
-                    onClick={() => setUiScale(UI_SCALE_DEFAULT)}
-                  >
-                    Reset
-                  </button>
-                </div>
-              </fieldset>
-              <label hidden={!!replay} className="file-label">
-                Open snapshot
-                <input
-                  id="snapshot"
-                  type="file"
-                  accept="application/json,.json"
-                  onChange={(event) => {
-                    const file = event.currentTarget.files?.[0];
-                    event.currentTarget.value = "";
-                    if (file) {
-                      clearToken();
-                      setLaunchError("");
-                      setSelected(null);
-                      setCargo(null);
-                      void session.openSnapshot(file);
-                    }
-                  }}
-                />
-              </label>
-            </div>
-            <p hidden={!!replay} className="hint">
-              Inspect the full structured state. Tokens stay in page memory.
-            </p>
-          </section>
-        </details>
+                  <label>
+                    Match ID
+                    <input
+                      type="text"
+                      id="match-id"
+                      name="match-id"
+                      required
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  </label>
+                  <label>
+                    Player token
+                    <input
+                      ref={tokenInput}
+                      id="token"
+                      name="token"
+                      type="password"
+                      required
+                      autoComplete="off"
+                    />
+                  </label>
+                  <button type="submit">Connect</button>
+                </form>
+              </details>
+              <div className="toolbar">
+                <label className="file-label">
+                  Open snapshot
+                  <input
+                    id="snapshot"
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={(event) => {
+                      const file = event.currentTarget.files?.[0];
+                      event.currentTarget.value = "";
+                      if (file) {
+                        clearToken();
+                        setLaunchError("");
+                        setSelected(null);
+                        setCargo(null);
+                        void session.openSnapshot(file);
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+              <p className="hint">
+                Inspect the full structured state. Tokens stay in page memory.
+              </p>
+            </section>
+          </details>
+        )}
         <p
           id="error"
           role="alert"
@@ -930,6 +808,17 @@ export function App() {
             hidden={!view.image}
           />
         </section>
+        <UiSettings
+          themePreference={themePreference}
+          onThemePreferenceChange={setThemePreference}
+          animateBoard={animateBoard}
+          onAnimateBoardChange={(enabled) => {
+            setAnimateBoard(enabled);
+            saveBoardAnimation(enabled);
+          }}
+          uiScale={uiScale}
+          onUiScaleChange={setUiScale}
+        />
       </main>
     </>
   );

@@ -192,6 +192,7 @@ form label {
 .ui-scale-setting div {
   align-items: center;
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -1187,4 +1188,29 @@ main {
 
 .command-feedback .command-activity {
   margin: 0;
+}
+
+/* At large interface scales the grouped UI settings must fit narrow
+   viewports instead of forcing horizontal page overflow. */
+.ui-settings > summary {
+  min-height: 44px;
+  padding-block: 10px;
+  font-weight: 650;
+}
+
+.ui-settings .toolbar > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Stack the label above the select when a large interface scale leaves only
+   a narrow row, so the selected value stays readable. */
+.ui-settings .appearance-setting {
+  flex-wrap: wrap;
+}
+
+.ui-settings .appearance-setting select {
+  flex: 1 1 12ch;
+  min-width: 0;
+  max-width: 100%;
 }

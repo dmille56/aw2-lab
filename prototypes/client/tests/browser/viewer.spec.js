@@ -133,6 +133,10 @@ test("places the saved-match timeline directly below the map", async ({
   );
   await page.goto(`/client/?mode=replay#replay=${token}`);
 
+  // Replay viewers keep only the UI settings card; the connection and
+  // snapshot disclosure would be empty.
+  await expect(page.locator(".client-settings")).toHaveCount(0);
+  await expect(page.locator("details.ui-settings")).toBeVisible();
   const timeline = page.getByRole("region", { name: "Match timeline" });
   const status = timeline.getByRole("status");
   const usage = page.getByRole("region", {
@@ -199,7 +203,9 @@ test("keeps turn context visible while connection and match details can be expan
   await expect(page.locator("#board-turn")).toContainText("Player 1");
   await expect(page.getByLabel("Player status")).toContainText("Andy");
   await expect(page.getByLabel("Player status")).toContainText("funds");
-  await expect(page.locator("#theme")).toBeHidden();
+  // UI settings live in their own card, so they stay visible while the
+  // connection disclosure is collapsed.
+  await expect(page.locator("#theme")).toBeVisible();
   await expect(page.locator("#match-id")).toBeHidden();
   await expect(page.locator("#players")).toBeHidden();
   await expect(page.locator("#refresh")).toBeVisible();
@@ -1275,6 +1281,75 @@ test("switches themes, follows system appearance, and persists explicit choices"
     "background-color",
     "rgb(40, 40, 40)",
   );
+});
+
+test("groups presentation settings under a dedicated UI settings area", async ({
+  page,
+}) => {
+  const group = page.locator("details.ui-settings");
+  const summary = group.locator("summary");
+  await expect(summary).toHaveText("UI settings");
+  await expect(group).toBeVisible();
+  // The card stands apart from the settings disclosure, below the match
+  // workspace, roster, and emulator reference sections.
+  expect(
+    await group.evaluate((node) => node.closest(".client-settings")),
+  ).toBeNull();
+  const reference = page.getByRole("heading", { name: "Emulator reference" });
+  const groupBox = await group.boundingBox();
+  const referenceBox = await reference.boundingBox();
+  expect(groupBox.y).toBeGreaterThan(referenceBox.y);
+  await expect(group.getByLabel("Theme")).toBeVisible();
+  await expect(group.getByLabel("Appearance")).toBeVisible();
+  const animation = group.getByRole("checkbox", {
+    name: "Animate board artwork",
+  });
+  await expect(animation).toBeChecked();
+  await expect(group.locator("#ui-scale-value")).toHaveText("100%");
+  // Snapshot import and the connection form stay in the disclosure.
+  await expect(group.locator("#snapshot")).toHaveCount(0);
+  await expect(group.locator("#match-id")).toHaveCount(0);
+  await expect(page.locator("#snapshot")).toBeVisible();
+  // The card collapses and expands without losing its settings.
+  await summary.click();
+  await expect(group.getByLabel("Theme")).toBeHidden();
+  await summary.click();
+  await expect(group.getByLabel("Theme")).toBeVisible();
+  // Grouped settings still apply and persist across reloads.
+  await group.getByLabel("Appearance").selectOption("dark");
+  await expect(page.locator("body")).toHaveCSS(
+    "background-color",
+    "rgb(16, 25, 35)",
+  );
+  await animation.uncheck();
+  await page.reload();
+  await expect(group.getByLabel("Appearance")).toHaveValue("dark");
+  await expect(
+    group.getByRole("checkbox", { name: "Animate board artwork" }),
+  ).not.toBeChecked();
+});
+
+test("keeps the interface scale controls in view while zooming", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const increase = page.locator("#ui-scale-increase");
+  await increase.scrollIntoViewIfNeeded();
+  for (let step = 0; step < 3; step += 1) {
+    await increase.click();
+    // The card sits at the bottom of the page; each scale-up must leave the
+    // controls inside the viewport without manual scrolling.
+    await expect
+      .poll(
+        async () => {
+          const box = await increase.boundingBox();
+          return box !== null && box.y >= 0 && box.y + box.height <= 844 + 0.5;
+        },
+        { message: "scale controls stay inside the viewport" },
+      )
+      .toBe(true);
+  }
+  await expect(page.locator("#ui-scale-value")).toHaveText("130%");
 });
 
 test("scales the whole interface independently, preserves focus, and persists", async ({
