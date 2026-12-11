@@ -25,7 +25,7 @@ from aw2_lab.map_catalog import MAPS_BY_ID
 from aw2_lab.play_resume import RunMetadata
 from aw2_lab.replay import SavedReplay, open_replay
 from aw2_lab.state_validation import BattleLayout, load_battle_layout
-from aw2_lab.tournament_runtime import runtime_summary
+from aw2_lab.tournament_runtime import cost_data, runtime_summary
 
 
 def active_game(run: tournament.Tournament) -> tournament.Game | None:
@@ -33,6 +33,39 @@ def active_game(run: tournament.Tournament) -> tournament.Game | None:
     if run.status == "running" and game and game.attempts and game.attempts[-1].status == "running":
         return game
     return None
+
+
+def comparison_run(name: str, run: tournament.Tournament) -> dict[str, object]:
+    attempts = runtime_summary(run)["attempts"]
+    latest = attempts[-1] if attempts else None
+    maps = run.config.maps or (run.match_configuration.map_id,)
+    return {
+        "name": name,
+        "status": run.status,
+        "seed": str(run.config.seed),
+        "roster": sorted(run.config.models),
+        "maps": [{"id": map_id, "name": MAPS_BY_ID[map_id].name} for map_id in maps],
+        "co": run.config.co,
+        "rules": run.match_configuration.rules.model_dump(mode="json"),
+        "settings": run.play_settings.model_dump(mode="json"),
+        "completed": sum(game.result is not None for game in run.games),
+        "total": run.game_count,
+        "podium": tournament.podium(run.series_standings()),
+        "ratings": [row.model_dump() for row in run.ratings()],
+        "runtime": latest["cumulative_seconds"] if latest else None,
+        "runtime_partial": latest["runtime_partial"] if latest else False,
+        "cost": cost_data(run.inference_costs().total),
+        "games": [
+            {
+                "map_id": game.map or run.match_configuration.map_id,
+                "models": (game.slot_1, game.slot_2),
+                "status": "completed",
+                "winner": game.winner,
+            }
+            for game in run.games
+            if game.result is not None
+        ],
+    }
 
 
 def snapshot(directory: Path, run: tournament.Tournament) -> dict[str, object]:
@@ -110,10 +143,15 @@ def create_tournament_app(
     token: str,
     *,
     assets: Path,
+    comparison: Path | None = None,
     rom: Path | None = None,
     sprite_pack: Path | None = None,
 ) -> FastAPI:
     directory = directory.resolve()
+    if comparison is not None:
+        comparison = comparison.resolve()
+        if comparison == directory:
+            raise tournament.TournamentError("Choose two different tournament directories.")
     page = assets / "tournament.html"
     if not page.is_file() or not (assets / "index.html").is_file():
         raise play.PlayError(
@@ -131,9 +169,9 @@ def create_tournament_app(
             raise HTTPException(401, "Open the private link printed by aw2-lab tournament view.")
         response.headers["Cache-Control"] = "no-store"
 
-    def read_run() -> tournament.Tournament:
+    def read_run(root: Path = directory) -> tournament.Tournament:
         try:
-            return tournament.read_report(directory)
+            return tournament.read_report(root)
         except OSError, ValueError, tournament.TournamentError:
             raise HTTPException(503, "The tournament report could not be read.") from None
 
@@ -154,6 +192,13 @@ def create_tournament_app(
 
     @app.get("/tournament/snapshot", dependencies=[Depends(authorize)])
     def current_snapshot() -> dict[str, object]:
+        if comparison is not None:
+            return {
+                "comparison": [
+                    comparison_run(directory.name, read_run()),
+                    comparison_run(comparison.name, read_run(comparison)),
+                ]
+            }
         return snapshot(directory, read_run())
 
     @app.post("/tournament/games/{game_id}/watch", dependencies=[Depends(authorize)])
@@ -242,11 +287,15 @@ def create_tournament_app(
 def serve(args: argparse.Namespace) -> None:
     directory = args.directory.expanduser().resolve()
     tournament.read_report(directory)
+    comparison = args.compare.expanduser().resolve() if args.compare else None
+    if comparison is not None:
+        tournament.read_report(comparison)
     token = secrets.token_urlsafe(32)
     app = create_tournament_app(
         directory,
         token,
         assets=args.client_dist.expanduser().resolve(),
+        comparison=comparison,
         rom=args.rom,
         sprite_pack=args.sprite_pack,
     )

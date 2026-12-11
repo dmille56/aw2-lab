@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
+import { RunComparison } from "./RunComparison";
 import { TournamentAnalysis } from "./TournamentAnalysis";
 import { TournamentRuntime } from "./TournamentRuntime";
-import type { Game, GameStatus, TournamentSnapshot } from "./types";
+import type {
+  ComparisonSnapshot,
+  Game,
+  GameStatus,
+  TournamentSnapshot,
+} from "./types";
 
 const stages = {
   groups: "Group stage",
@@ -62,7 +68,7 @@ async function request<T>(
 
 function useSnapshot(token: string | null) {
   const [snapshot, setSnapshot] = useState<{
-    data: TournamentSnapshot;
+    data: TournamentSnapshot | ComparisonSnapshot;
     receivedAt: number;
   }>();
   const [error, setError] = useState("");
@@ -72,7 +78,7 @@ function useSnapshot(token: string | null) {
     let timer: ReturnType<typeof setTimeout>;
     async function refresh(key: string) {
       try {
-        const data = await request<TournamentSnapshot>(
+        const data = await request<TournamentSnapshot | ComparisonSnapshot>(
           "/tournament/snapshot",
           key,
           controller.signal,
@@ -413,7 +419,9 @@ function GameList({
 
 export function TournamentDashboard({ token }: { token: string | null }) {
   const { snapshot, error } = useSnapshot(token);
-  const data = snapshot?.data;
+  const view = snapshot?.data;
+  const comparison = view && "comparison" in view ? view.comparison : undefined;
+  const data = view && "status" in view ? view : undefined;
   const [viewerError, setViewerError] = useState("");
 
   async function openViewer(path: string) {
@@ -444,7 +452,7 @@ export function TournamentDashboard({ token }: { token: string | null }) {
   return (
     <main>
       <header>
-        <h1>AW2 Lab Tournament</h1>
+        <h1>{comparison ? "Tournament comparison" : "AW2 Lab Tournament"}</h1>
         {data && <span className="muted">{title(data.status)}</span>}
       </header>
       <p id="notice" role="status">
@@ -454,19 +462,20 @@ export function TournamentDashboard({ token }: { token: string | null }) {
             ? privateLinkMessage
             : "")}
       </p>
-      {snapshot && (
+      {comparison && <RunComparison runs={comparison} />}
+      {snapshot && data && (
         <>
-          <TournamentProgress data={snapshot.data} now={snapshot.receivedAt} />
-          <Standings groups={snapshot.data.groups} />
+          <TournamentProgress data={data} now={snapshot.receivedAt} />
+          <Standings groups={data.groups} />
           <Bracket
-            groups={snapshot.data.groups}
-            bracket={snapshot.data.bracket}
-            podium={snapshot.data.podium}
+            groups={data.groups}
+            bracket={data.bracket}
+            podium={data.podium}
           />
-          <TournamentAnalysis data={snapshot.data} />
-          <TournamentRuntime runtime={snapshot.data.runtime} />
+          <TournamentAnalysis data={data} />
+          <TournamentRuntime runtime={data.runtime} />
           <GameList
-            games={snapshot.data.games}
+            games={data.games}
             openViewer={(path) => void openViewer(path)}
           />
         </>

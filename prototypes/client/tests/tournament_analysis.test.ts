@@ -3,6 +3,7 @@ import {
   eloSeries,
   headToHead,
   sameSeatWins,
+  sharedMatchups,
 } from "../web/tournament/analysis";
 import type { Game } from "../web/tournament/types";
 
@@ -78,5 +79,34 @@ describe("tournament analysis", () => {
         { game_id: "three", ratings: { One: 1514 } },
       ]),
     ).toEqual([1500, 1516, 1516, 1514]);
+  });
+
+  it("compares shared pairs once from the same model's perspective across swapped seats", () => {
+    const firstRun = [
+      first,
+      swapped,
+      draw,
+      unfinished,
+      game({ models: ["A", "B"], winner: "A" }),
+    ];
+    const secondRun = [
+      swapped,
+      game({ ...draw, winner: "One" }),
+      game({ models: ["A", "B"], status: "scheduled" }),
+    ];
+    expect(sharedMatchups(firstRun, secondRun, "")).toEqual([
+      {
+        model: "One",
+        opponent: "Two",
+        a: { wins: 1, draws: 1, losses: 1 },
+        b: { wins: 1, draws: 0, losses: 1 },
+      },
+    ]);
+    expect(sharedMatchups(firstRun, secondRun, "bean_island")[0].a).toEqual({
+      wins: 0,
+      draws: 1,
+      losses: 0,
+    });
+    expect(sharedMatchups(firstRun, [], "")).toEqual([]);
   });
 });

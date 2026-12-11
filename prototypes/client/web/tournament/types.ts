@@ -1,3 +1,5 @@
+import type { components } from "../generated/api";
+
 export type GameStatus =
   | "scheduled"
   | "live"
@@ -70,6 +72,38 @@ export interface Cost {
   usd: string;
   reported: boolean;
   incomplete: boolean;
+}
+
+export type MatchupGame = Pick<Game, "map_id" | "models" | "status" | "winner">;
+
+export interface ComparisonRun {
+  name: string;
+  status: TournamentSnapshot["status"];
+  seed: string;
+  roster: string[];
+  maps: { id: string; name: string }[];
+  co: string;
+  rules: components["schemas"]["RuleConfiguration"];
+  settings: {
+    thinking: string;
+    ai_mcp_profile: string;
+    sandbox_pi: boolean;
+    ai_turn_timeout: number;
+    ai_turn_attempts: number;
+    game_timeout: number;
+  };
+  completed: number;
+  total: number;
+  podium: TournamentSnapshot["podium"];
+  ratings: (Omit<Standing, "points"> & { elo: number })[];
+  runtime: number | null;
+  runtime_partial: boolean;
+  cost: Cost;
+  games: MatchupGame[];
+}
+
+export interface ComparisonSnapshot {
+  comparison: [ComparisonRun, ComparisonRun];
 }
 
 export interface AttemptRuntime {

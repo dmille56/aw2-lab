@@ -1,9 +1,9 @@
-import type { EloUpdate, Game } from "./types";
+import type { EloUpdate, Game, MatchupGame } from "./types";
 
 export type Seat = "either" | "1" | "2";
 export type Matchup = { wins: number; draws: number; losses: number };
 
-export function headToHead(games: Game[], map: string, seat: Seat) {
+export function headToHead(games: MatchupGame[], map: string, seat: Seat) {
   const matrix = new Map<string, Map<string, Matchup>>();
   for (const game of games) {
     if (game.status !== "completed" || (map && game.map_id !== map)) continue;
@@ -20,6 +20,27 @@ export function headToHead(games: Game[], map: string, seat: Seat) {
     });
   }
   return matrix;
+}
+
+export function sharedMatchups(
+  first: MatchupGame[],
+  second: MatchupGame[],
+  map: string,
+) {
+  const left = headToHead(first, map, "either");
+  const right = headToHead(second, map, "either");
+  const rows = [];
+  for (const model of [...left.keys()].sort()) {
+    const opponents = left.get(model);
+    if (!opponents) continue;
+    for (const opponent of [...opponents.keys()].sort()) {
+      if (model >= opponent) continue;
+      const a = opponents.get(opponent);
+      const b = right.get(model)?.get(opponent);
+      if (a && b) rows.push({ model, opponent, a, b });
+    }
+  }
+  return rows;
 }
 
 export function sameSeatWins(games: Game[], map: string) {

@@ -21,6 +21,50 @@ TOKEN = "tournament-test-token" * 2
 HEADERS = {"Authorization": f"Bearer {TOKEN}"}
 
 
+def test_comparison_reads_two_reports_and_preserves_missing_data(tmp_path):
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    assets = tmp_path / "assets"
+    for path in (first, second, assets):
+        path.mkdir()
+    (assets / "index.html").touch()
+    (assets / "tournament.html").touch()
+    run = event(thinking="high")
+    game = run.games[0]
+    score(game, "slot_2")
+    game.attempts.append(
+        tournament.Attempt(
+            directory="private/attempt",
+            status="completed",
+            duration_seconds=90,
+            costs={PlayerSlot.SLOT_2: InferenceCost(Decimal("0.025"), reported=True)},
+        )
+    )
+    tournament.write_report(first, run)
+    other = event()
+    other.config.seed = 9223372036854775807
+    other.status = "paused"
+    tournament.write_report(second, other)
+
+    app = tournament_view.create_tournament_app(first, TOKEN, assets=assets, comparison=second)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        assert client.get("/tournament/snapshot").status_code == 401
+        left, right = client.get("/tournament/snapshot", headers=HEADERS).json()["comparison"]
+        assert left["name"] == "first" and right["name"] == "second"
+        assert left["settings"]["thinking"] == "high"
+        assert left["runtime"] == 90 and left["cost"]["usd"] == "0.025"
+        assert left["games"][0]["winner"] == game.slot_2
+        assert right["seed"] == "9223372036854775807"
+        assert right["runtime"] is None and not right["cost"]["reported"]
+        assert right["games"] == []
+        assert "private/attempt" not in json.dumps(left)
+
+        score(other.games[0], "draw")
+        tournament.write_report(second, other)
+        refreshed = client.get("/tournament/snapshot", headers=HEADERS).json()
+        assert refreshed["comparison"][1]["games"][0]["winner"] is None
+
+
 def test_runtime_counts_failed_and_live_attempts_and_flags_legacy_gaps(tmp_path):
     run = event()
     now = datetime.now(UTC)

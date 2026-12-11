@@ -207,6 +207,7 @@ after the accepted scope was complete and is recorded in the
    spend and attempt time, spend on failed and interrupted attempts, and
    per-model AI turn timing and cost coverage.
 
-** TODO Compare saved tournament runs
-   Compare runs side by side by roster, seed, maps, settings, results,
-   runtime, and cost. Show shared matchup results with game counts.
+** DONE Compare saved tournament runs
+   Use =tournament view RUN --compare OTHER_RUN= to compare rosters, seeds,
+   maps, settings, results, runtime, and cost. Shared matchups show each run's
+   win, draw, loss, and game counts and can be filtered by a common map.

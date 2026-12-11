@@ -382,3 +382,23 @@ button:hover {
 .turn-timing-table {
   min-width: 730px;
 }
+
+.comparison-table {
+  margin-top: 10px;
+}
+
+.comparison-table table {
+  min-width: 490px;
+  table-layout: fixed;
+}
+
+.comparison-table :is(th, td) {
+  padding: 9px 13px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+.comparison-table small {
+  display: block;
+}

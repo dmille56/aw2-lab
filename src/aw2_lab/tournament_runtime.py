@@ -2,17 +2,36 @@
 
 from dataclasses import asdict
 from datetime import UTC, datetime
+from typing import TypedDict
 
 from aw2_lab.ai_turn_log import InferenceCost, TurnMetrics
 from aw2_lab.match_contract import PlayerSlot
 from aw2_lab.tournament import HEARTBEAT_STALE_AFTER, Tournament
 
 
+class AttemptRuntime(TypedDict):
+    game_id: str
+    number: int
+    status: str
+    seconds: float | None
+    cumulative_seconds: float | None
+    runtime_partial: bool
+    cost: dict[str, str | bool]
+    cumulative_cost: dict[str, str | bool]
+
+
+class RuntimeSummary(TypedDict):
+    attempts: list[AttemptRuntime]
+    unscored_costs: list[dict[str, object]]
+    models: list[dict[str, object]]
+    attempts_without_timing: int
+
+
 def cost_data(cost: InferenceCost) -> dict[str, str | bool]:
     return {"usd": str(cost.usd), "reported": cost.reported, "incomplete": cost.incomplete}
 
 
-def runtime_summary(run: Tournament, *, now: datetime | None = None) -> dict[str, object]:
+def runtime_summary(run: Tournament, *, now: datetime | None = None) -> RuntimeSummary:
     now = now or datetime.now(UTC)
     heartbeat = run.heartbeat_at
     stale = heartbeat is None or (now - heartbeat).total_seconds() >= HEARTBEAT_STALE_AFTER
@@ -23,7 +42,7 @@ def runtime_summary(run: Tournament, *, now: datetime | None = None) -> dict[str
     cumulative_seconds: float | None = None
     runtime_partial = False
     attempts_without_timing = 0
-    attempts = []
+    attempts: list[AttemptRuntime] = []
     for game in run.games:
         for number, attempt in enumerate(game.attempts, 1):
             duration = attempt.duration_seconds

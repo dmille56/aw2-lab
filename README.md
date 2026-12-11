@@ -213,6 +213,7 @@ aw2-lab tournament status /path/to/run
 aw2-lab tournament status --watch /path/to/run
 aw2-lab tournament status --history /path/to/run
 aw2-lab tournament view /path/to/run
+aw2-lab tournament view /path/to/run --compare /path/to/other-run
 aw2-lab tournament resume /path/to/run
 ```
 
@@ -289,6 +290,12 @@ between attempts. The dashboard separates spend on failed, timed-out, and
 interrupted attempts and shows per-model AI turn timing averages. Cost
 coverage counts recorded assistant responses with a usable price. Older
 attempts retain their existing totals but may lack timing or response counts.
+
+Pass `--compare /path/to/other-run` to `tournament view` to compare two saved
+runs. The comparison shows their roster, seed, maps, settings, results, elapsed
+attempt time, and estimated spend. It includes matchups with completed games
+in both runs and shows a separate sample size for each. Filter to a common map
+when the runs use different map mixes.
 
 Ctrl-C, a host or emulator error, a timeout, or an unverified AW2 result pauses
 the run. `resume` starts the first unscored game over and preserves previous

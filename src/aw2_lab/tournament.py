@@ -837,6 +837,9 @@ def parser() -> argparse.ArgumentParser:
     status_view.add_argument("--history", action="store_true", help="show games and attempts")
     view = commands.add_parser("view", help="open the local tournament dashboard")
     view.add_argument("directory", type=Path)
+    view.add_argument(
+        "--compare", type=Path, metavar="DIRECTORY", help="compare a second saved run"
+    )
     view.add_argument("--rom", type=Path, default=os.environ.get("AW2_ROM_PATH"))
     view.add_argument(
         "--client-dist",
