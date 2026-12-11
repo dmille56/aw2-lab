@@ -211,3 +211,12 @@ after the accepted scope was complete and is recorded in the
    Use =tournament view RUN --compare OTHER_RUN= to compare rosters, seeds,
    maps, settings, results, runtime, and cost. Shared matchups show each run's
    win, draw, loss, and game counts and can be filtered by a common map.
+
+* Match viewing follow-up
+
+** TODO Show the configured AI thinking level in match views
+   Use the thinking level recorded in match and tournament settings. Show it
+   alongside the AI model for each AI-controlled seat in live play, tournament
+   match views, and saved replays. Surface it in tournament summaries and run
+   comparisons where AI settings are shown. Display “Unavailable” for older
+   records that lack the setting.
