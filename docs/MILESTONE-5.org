@@ -220,3 +220,23 @@ after the accepted scope was complete and is recorded in the
    match views, and saved replays. Surface it in tournament summaries and run
    comparisons where AI settings are shown. Display “Unavailable” for older
    records that lack the setting.
+
+* UI Settings
+** TODO Group the human client's UI settings into their own settings area
+   Consolidate the human client's presentation-oriented settings under a single
+   “UI Settings” grouping in the client settings disclosure so they are distinct
+   from connection, display/import, and match controls.
+   - [ ] Add an “Appearance” setting for theme selection (light/dark) and verify
+     both appearances in component and browser checks, including persisted
+     choice across reloads.
+   - [ ] Add an “Animate board artwork” toggle that enables or disables animated
+     native artwork transitions; default behavior must remain safe for reduced-
+     motion preferences, and ROM-independent tests use synthetic artwork.
+   - [ ] Add an “Interface scale” setting covering the planned scaling range;
+     verify layouts at 100% and 200% in narrow and desktop widths, with settings
+     menus remaining usable.
+   - [ ] Persist all UI settings locally and expose them through the existing
+     settings disclosure without changing gameplay commands or observation
+     schemas.
+   - [ ] Cover accessibility (keyboard, focus order, contrast) for the new
+     settings, and require all pre-commit hooks to pass.
