@@ -162,8 +162,14 @@ Milestone 5 is complete, as requested. The Pi Bubblewrap investigation began
 after the accepted scope was complete and is recorded in the
 [[file:PI-SANDBOX.md][Pi sandbox policy]].
 
-** IN-PROGRESS Support provisioning save-dependent Versus maps safely
+** DONE Support provisioning save-dependent Versus maps safely
    Use the explicit isolated-save workflow in [[file:COLD-BOOT-RESEARCH.md::*Provision a save copy for a locked Versus map][the cold-boot guide]]. The recorder keeps the writable copy and requested-map verification reports progress/failure without changing the source save. A late write at map confirmation can load the requested map; automate and validate this safely before treating provisioning as complete.
+   - Closed (2026-12-11): every checklist item below is verified with recorded
+     acceptance evidence. Provisioning remains an explicit, isolated workflow on
+     disposable save copies; automatic campaign progression stays a player
+     action, the generated all-unlocked profile derives from the supplied
+     reference profile, and late-write persistence is accepted only for the
+     tested Hourglass Isle flow.
    - [X] Choose a safe Battle Maps flow on an isolated, reusable ROM/save copy; leave source saves unchanged.
    - [X] Report the requested map, navigation progress, and failure reason when verification cannot load it.
    - [X] Verify a fresh save rejects the requested map and a fully unlocked save loads it in headless/windowed mGBA; confirm the fully unlocked source save remains unchanged. See [[file:LIVE-SDK-ACCEPTANCE.md::*Follow-up isolated map-save provisioning (2026-11-11)][the follow-up acceptance record]].
@@ -243,6 +249,8 @@ after the accepted scope was complete and is recorded in the
    - Implemented via the standalone, collapsible =UiSettings= card at the
      bottom of the main page, with the board-animation preference extracted
      into a tested module; covered by new component and browser grouping
-     checks. Pre-existing
-     browser failures on =master= (the =board-inspector.png= baseline and the
-     “shows match facts” expectation) are unrelated and still outstanding.
+     checks. The previously outstanding browser failures on =master= are
+     resolved (2026-12-11): the =board-inspector.png= baseline was regenerated
+     in the pinned Nix check environment, and the “shows match facts” locator
+     is scoped to the match-details facts list so the player-HUD statistics no
+     longer match it; the full browser suite passes.

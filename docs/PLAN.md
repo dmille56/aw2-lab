@@ -246,8 +246,10 @@ players and teams, configurable rules/weather, and Fog On with omniscient
 trusted-client observations. Fresh-save rejection and fully unlocked-save
 acceptance are recorded. Safe manual provisioning in a reusable isolated
 ROM/save copy is now documented; automatic progression remains a player action,
-and partial-save verification is tracked in the follow-up TODO. The follow-up
-acceptance record is in [LIVE-SDK-ACCEPTANCE.md](LIVE-SDK-ACCEPTANCE.md).
+and partial-save verification, persistent all-unlocked profile generation, and
+isolated late-write provisioning are recorded as completed follow-ups. The
+follow-up acceptance record is in
+[LIVE-SDK-ACCEPTANCE.md](LIVE-SDK-ACCEPTANCE.md).
 
 **Dependencies:** stable playable slice and MCP adapter.
 
