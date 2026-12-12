@@ -51,7 +51,7 @@ from aw2_lab.local_launch import LocalLaunch
 from aw2_lab.map_catalog import MAPS_BY_ID
 from aw2_lab.match_contract import CO_ID_VALUES, CommandStatus, MatchLifecycle, PlayerSlot
 from aw2_lab.match_events import EventSubscription, MatchEvent, MatchUpdatedEvent, SnapshotEvent
-from aw2_lab.pi_sandbox import LocalServer, PiSandbox, sandbox_relay
+from aw2_lab.pi_sandbox import LocalServer, PiSandbox, sandbox_relay, validate_local_thinking
 from aw2_lab.play_resume import (
     DEFAULT_THINKING,
     HostSettings,
@@ -780,6 +780,7 @@ async def run(
             )
         sandbox = None
         if args.sandbox_pi and executable:
+            validate_local_thinking(models.values(), args.thinking)
             sandbox = PiSandbox.load(executable, models.values())
             await sandbox.check_provider_auth()
             executable = str(sandbox.executable)

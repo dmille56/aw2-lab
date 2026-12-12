@@ -150,6 +150,151 @@ async def test_execute_passes_the_scheduled_map_to_play(tmp_path, monkeypatch):
     assert launch.await_args.kwargs["config"].map_id == game.map
 
 
+SANDBOXED_LOCAL_MODELS = ("local/model-a", "local/model-b", "local/model-c", "local/model-d")
+
+
+def test_run_fails_before_saving_a_sandboxed_local_report(tmp_path, monkeypatch, capsys):
+    config = tmp_path / "tournament.toml"
+    config.write_text(
+        "size = 4\n"
+        'models = ["local/model-a", "local/model-b", "local/model-c", "local/model-d"]\n'
+        "seed = 42\n"
+    )
+    run_dir = tmp_path / "run"
+    monkeypatch.setattr(tournament, "preflight", lambda args: None)
+    with pytest.raises(SystemExit) as exit_info:
+        tournament.main(["run", str(config), "--run-dir", str(run_dir), "--sandbox-pi"])
+    assert exit_info.value.code == 1
+    assert "thinking off" in capsys.readouterr().err
+    assert not run_dir.exists()
+
+
+def test_resume_adds_no_attempt_for_a_sandboxed_local_report(tmp_path, monkeypatch):
+    bracket = tournament.Tournament.create(
+        tournament.TournamentConfig(size=4, models=SANDBOXED_LOCAL_MODELS, seed=42),
+        tournament.PlaySettings(sandbox_pi=True, thinking="medium"),
+    )
+    tournament.write_report(tmp_path, bracket)
+    monkeypatch.setattr(tournament, "preflight", lambda args: None)
+    with pytest.raises(SystemExit) as exit_info:
+        tournament.main(["resume", str(tmp_path)])
+    assert exit_info.value.code == 1
+    resumed = tournament.read_report(tmp_path)
+    assert all(not game.attempts for game in resumed.games)
+
+
+def test_run_fails_before_saving_when_the_local_server_url_is_unset(tmp_path, monkeypatch, capsys):
+    config = tmp_path / "tournament.toml"
+    config.write_text(
+        "size = 4\n"
+        'models = ["local/model-a", "local/model-b", "local/model-c", "local/model-d"]\n'
+        "seed = 42\n"
+    )
+    run_dir = tmp_path / "run"
+    monkeypatch.setattr(tournament, "preflight", lambda args: None)
+    monkeypatch.delenv("AW2_PI_LOCAL_BASE_URL", raising=False)
+    with pytest.raises(SystemExit) as exit_info:
+        tournament.main(
+            ["run", str(config), "--run-dir", str(run_dir), "--sandbox-pi", "--thinking", "off"]
+        )
+    assert exit_info.value.code == 1
+    assert "AW2_PI_LOCAL_BASE_URL" in capsys.readouterr().err
+    assert not run_dir.exists()
+
+
+def test_resume_adds_no_attempt_when_the_local_server_url_is_invalid(tmp_path, monkeypatch):
+    bracket = tournament.Tournament.create(
+        tournament.TournamentConfig(size=4, models=SANDBOXED_LOCAL_MODELS, seed=42),
+        tournament.PlaySettings(sandbox_pi=True, thinking="off"),
+    )
+    tournament.write_report(tmp_path, bracket)
+    monkeypatch.setattr(tournament, "preflight", lambda args: None)
+    monkeypatch.setenv("AW2_PI_LOCAL_BASE_URL", "ftp://example.invalid")
+    with pytest.raises(SystemExit) as exit_info:
+        tournament.main(["resume", str(tmp_path)])
+    assert exit_info.value.code == 1
+    resumed = tournament.read_report(tmp_path)
+    assert all(not game.attempts for game in resumed.games)
+
+
+@pytest.mark.parametrize(
+    "settings, models, base_url",
+    [
+        (
+            tournament.PlaySettings(sandbox_pi=False, thinking="medium"),
+            SANDBOXED_LOCAL_MODELS,
+            None,
+        ),
+        (
+            tournament.PlaySettings(sandbox_pi=True, thinking="off"),
+            SANDBOXED_LOCAL_MODELS,
+            "http://127.0.0.1:12082/v1",
+        ),
+        (
+            tournament.PlaySettings(sandbox_pi=True, thinking="medium"),
+            ("openai/model-0", "openai/model-1", "openai/model-2", "openai/model-3"),
+            None,
+        ),
+    ],
+)
+def test_validate_sandbox_roster_allows_compatible_runs(settings, models, base_url, monkeypatch):
+    if base_url is None:
+        monkeypatch.delenv("AW2_PI_LOCAL_BASE_URL", raising=False)
+    else:
+        monkeypatch.setenv("AW2_PI_LOCAL_BASE_URL", base_url)
+    bracket = tournament.Tournament.create(
+        tournament.TournamentConfig(size=4, models=models, seed=42), settings
+    )
+    tournament.validate_sandbox_roster(bracket)
+
+
+def test_validate_sandbox_roster_scopes_to_the_given_models(monkeypatch):
+    monkeypatch.delenv("AW2_PI_LOCAL_BASE_URL", raising=False)
+    bracket = tournament.Tournament.create(
+        tournament.TournamentConfig(size=4, models=SANDBOXED_LOCAL_MODELS, seed=42),
+        tournament.PlaySettings(sandbox_pi=True, thinking="off"),
+    )
+    tournament.validate_sandbox_roster(bracket, ["openai/model-e"])
+    with pytest.raises(ValueError, match="AW2_PI_LOCAL_BASE_URL"):
+        tournament.validate_sandbox_roster(bracket, ["local/model-a"])
+
+
+def test_resume_does_not_require_the_local_server_for_eliminated_entrants(tmp_path, monkeypatch):
+    models = (
+        *SANDBOXED_LOCAL_MODELS,
+        "openai/model-e",
+        "openai/model-f",
+        "openai/model-g",
+        "openai/model-h",
+    )
+    # Seed 0 shuffles the roster into groups holding two local and two
+    # hosted models each, so hosted group winners eliminate every local.
+    bracket = tournament.Tournament.create(
+        tournament.TournamentConfig(size=8, models=models, seed=0),
+        tournament.PlaySettings(sandbox_pi=True, thinking="off"),
+    )
+    # Hosted models win every group game, eliminating all local entrants.
+    for game in bracket.games:
+        hosted = game.slot_1 if game.slot_1.startswith("openai/") else game.slot_2
+        score(game, "slot_1" if hosted == game.slot_1 else "slot_2")
+    bracket.advance()
+    assert bracket.stage == "semifinal"
+    assert all(model.startswith("openai/") for model in tournament.unscored_models(bracket))
+    tournament.write_report(tmp_path, bracket)
+    monkeypatch.setattr(tournament, "preflight", lambda args: None)
+    monkeypatch.delenv("AW2_PI_LOCAL_BASE_URL", raising=False)
+    executed = []
+
+    async def fake_execute(args, directory, resumed):
+        executed.append(resumed)
+
+    monkeypatch.setattr(tournament, "execute", fake_execute)
+    tournament.main(["resume", str(tmp_path)])
+    assert [report.stage for report in executed] == ["semifinal"]
+    saved = tournament.read_report(tmp_path)
+    assert all(not game.attempts for game in saved.games)
+
+
 def test_group_head_to_head_breaks_tie_before_draw_order():
     a, b, c, d = MODELS[:4]
 

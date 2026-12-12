@@ -318,11 +318,16 @@ OpenAI through a relay that holds both credentials outside Pi. The
   rejected commands, latency, and inference cost. For broader tournament
   comparisons, use multiple maps and swap sides in group-stage games. See
   [Compare AI tactics from saved positions](../README.md#compare-ai-tactics-from-saved-positions).
-- [ ] Support local models in the Pi sandbox, such as models served by strata
-  or Ollama. The sandbox currently accepts only `openai/MODEL` and
-  `openai-codex/MODEL` and relays to OpenAI endpoints; the work is tracked in
-  [MILESTONE-5.org](MILESTONE-5.org), with background in the
-  [Pi sandbox policy](PI-SANDBOX.md#future-work).
+- [x] Support local models in the Pi sandbox, such as models served by strata
+  or Ollama. Sandboxed seats accept `local/MODEL` with the server base URL in
+  `AW2_PI_LOCAL_BASE_URL`; the relay forwards validated chat-completions
+  requests to the local server without a host-side credential, and the sandbox
+  still cannot reach the server directly. Optional `AW2_PI_LOCAL_CONTEXT_WINDOW`
+  and `AW2_PI_LOCAL_MAX_TOKENS` replace the limits Pi assumes for local
+  servers. Covered by relay unit tests, the opt-in namespace probe, and a live
+  strata verification; Ollama untested.
+  See the [Pi sandbox policy](PI-SANDBOX.md#local-models)
+  and [MILESTONE-5.org](MILESTONE-5.org).
 
 ## Validation and research uncertainties
 

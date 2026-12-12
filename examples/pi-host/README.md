@@ -66,7 +66,9 @@ task in Milestone 4.
 
 For OS-level isolation, add `--sandbox-pi --model openai/MODEL` to the launcher
 or to `--check`, and supply `OPENAI_API_KEY`. For an existing Codex login, use
-`--model openai-codex/MODEL`. Bubblewrap gives this host a separate session
+`--model openai-codex/MODEL`. For a local model server, use
+`--model local/MODEL` with `AW2_PI_LOCAL_BASE_URL`; the relay then needs no
+host-side credential. Bubblewrap gives this host a separate session
 directory, and the host-side relay supplies both credentials. See the
 [sandbox requirements and policy](../../docs/PI-SANDBOX.md).
 

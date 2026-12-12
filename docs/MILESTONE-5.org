@@ -162,15 +162,89 @@ Milestone 5 is complete, as requested. The Pi Bubblewrap investigation began
 after the accepted scope was complete and is recorded in the
 [[file:PI-SANDBOX.md][Pi sandbox policy]].
 
-** TODO Support local models in the Pi sandbox
-   The launcher only accepts =openai/MODEL= and =openai-codex/MODEL=, and the
-   relay only forwards Responses requests to OpenAI API or Codex endpoints.
+** DONE Support local models in the Pi sandbox
+   The launcher only accepted =openai/MODEL= and =openai-codex/MODEL=, and the
+   relay only forwarded Responses requests to OpenAI API or Codex endpoints.
    Support local models for sandboxed Pi seats, such as models served by
    strata or Ollama: accept a local base URL/provider prefix, decide the
    credential policy for unauthenticated local endpoints, and confirm the
    sandbox network policy still blocks the host AW2 port and external IPs
-   while permitting the relay route to the local server. See the TODO in
-   [[file:PI-SANDBOX.md][the Pi sandbox policy]].
+   while permitting the relay route to the local server. See
+   [[file:PI-SANDBOX.md::*Local models][the Pi sandbox policy]].
+   - Closed (2026-12-11): implemented =local/MODEL= with the server base URL
+     in =AW2_PI_LOCAL_BASE_URL=. The relay forwards validated chat-completions
+     requests to the configured local server without a host-side credential,
+     and the opt-in namespace probe confirms the sandbox still cannot reach
+     the server directly. Relay unit tests cover the new path, and the relay
+     was verified with streaming and non-streaming requests against a live
+     strata server; Ollama remains untested. Follow-up review fixes: the
+     generated provider pins =max_tokens= (Ollama ignores
+     =max_completion_tokens=), local seats are text-only unless listed in
+     =AW2_PI_LOCAL_VISION= (the relay refuses images for the rest), the base
+     URL rejects malformed ports at startup, and =--thinking= levels other
+     than =off= are rejected for runs with a local seat because Pi clamps
+     their thinking to off (a mixed hosted/local run therefore plays every
+     seat at =off=; per-model effective-level records were rejected because
+     they would change the match and benchmark record shape). The optional
+     =AW2_PI_LOCAL_CONTEXT_WINDOW= and =AW2_PI_LOCAL_MAX_TOKENS= variables
+     replace Pi’s assumed 128k/16k defaults with the limits the server
+     honors, validated at startup and seeded into the model entry, and the
+     generated provider scales Pi’s compaction reserve and recent-history
+     target to the declared window so a small local window does not push the
+     compaction threshold negative. A follow-up review added: roster
+     preflight now runs the same local server checks =PiSandbox.load= performs
+     (base URL, token limits) before a tournament saves a report or appends a
+     resume attempt, and the docs record that =--thinking off= governs the
+     recorded level only — the relay sends no thinking control, so a server
+     that reasons by default keeps reasoning unless the operator chooses a
+     non-reasoning model or disables thinking server-side. A second follow-up
+     review added: the local relay refuses request bodies whose keys differ
+     only by case (a =Model= twin of the validated =model=, nested message
+     fields included) and legacy prompt/function fields in any casing,
+     because Go-backed servers such as Ollama decode JSON case-insensitively
+     while keeping the last duplicate and could otherwise resolve a field the
+     relay never validated; when a local server rejects an oversized prompt,
+     the relay translates the recognized context-overflow texts (llama.cpp,
+     Ollama, LM Studio, vLLM-style, and Pi's generic fallbacks) into a fixed
+     "context length exceeded" reply so Pi's compact-and-retry recovery keeps
+     working behind the relay, while raw server error details stay suppressed
+     and rate-limit messages are never translated; and tournament resume
+     derives the required providers from the unscored games, so a mixed roster
+     whose local entrants were all eliminated in the groups can resume its
+     hosted-only playoffs without =AW2_PI_LOCAL_BASE_URL= while fresh runs
+     still check the full roster. A third follow-up review added: the local
+     request policy also refuses a lone noncanonical spelling of a policy
+     field (=Tools=, =Content=, =Type=, and friends), since a Go-backed server
+     still resolves it while the relay's exact-spelling lookups skip
+     validating what it carries; the overflow translation skips HTTP 429 so
+     Pi's native rate-limit handling (the forwarded =Retry-After=) stays in
+     charge; and the error-body probe runs under a short deadline, falling
+     back to the generic status reply when a local server stalls mid-error. A
+     fourth follow-up review added: the generated compaction settings keep the
+     retained recent-history target 4096 tokens below the compaction threshold
+     so the summary, system prompt, and tool definitions still fit a small
+     declared window after compaction; the local base URL is validated with
+     =httpx.URL= at startup so a host that =urlsplit= accepts but httpx cannot
+     IDNA-encode fails before a run saves state; and JSON-wrapped local error
+     bodies are decoded (Ollama's =error= string, OpenAI-style
+     =error.message=, vLLM-style top-level =message=) before the overflow and
+     exclusion patterns run, so anchored exclusions are not defeated by the
+     wrapper. A fifth follow-up review added: the overflow matcher also
+     recognizes Ollama's llama-server prompt-too-long wording ("the prompt is
+     longer than the context length currently available to the model"), which
+     the legacy runner pattern missed, so a current Ollama overflow no longer
+     answers a generic 400 without a compaction signal; and structured content
+     parts must declare a supported =type=, since vLLM parses type-less
+     shorthands (a bare =image_url=, say) as media and fetches them, and the
+     relay now refuses every untyped part instead of letting the server
+     resolve media the relay never validated.
+   - Verification gap: no test runs the real Pi binary against a seeded local
+     provider and inspects its chat-completions request body, so the seeded
+     =baseUrl= and =--thinking= wiring is covered by generated-JSON
+     assertions, relay unit tests, and the opt-in namespace probe (which
+     confirm sandbox egress and the =model= field against a stub server), not
+     by an actual Pi request. Treat that end-to-end path as unverified until
+     such a probe exists.
 
 ** DONE Support provisioning save-dependent Versus maps safely
    Use the explicit isolated-save workflow in [[file:COLD-BOOT-RESEARCH.md::*Provision a save copy for a locked Versus map][the cold-boot guide]]. The recorder keeps the writable copy and requested-map verification reports progress/failure without changing the source save. A late write at map confirmation can load the requested map; automate and validate this safely before treating provisioning as complete.

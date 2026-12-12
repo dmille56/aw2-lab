@@ -51,7 +51,7 @@ from aw2_lab.match_contract import (
     MatchLifecycle,
     PlayerSlot,
 )
-from aw2_lab.pi_sandbox import LocalServer, PiSandbox
+from aw2_lab.pi_sandbox import LocalServer, PiSandbox, validate_local_thinking
 from aw2_lab.replay import open_replay
 from aw2_lab.sdk import AsyncAW2Client, SDKError
 from aw2_lab.state_validation import load_battle_layout
@@ -494,6 +494,7 @@ def main(argv: list[str] | None = None) -> None:
             raise BenchmarkError("Pi is required to run the benchmark. Use --pi-bin to select it.")
         sandbox = None
         if args.sandbox_pi:
+            validate_local_thinking(args.model, args.thinking)
             sandbox = PiSandbox.load(executable, args.model)
             executable = str(sandbox.executable)
         candidate = args.prompt_file.expanduser().read_text().strip() if args.prompt_file else None

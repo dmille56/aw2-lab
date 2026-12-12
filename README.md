@@ -71,9 +71,15 @@ and shorter turn replies. The default profile is `standard`.
 
 Add `--sandbox-pi` to isolate AI seats with Bubblewrap on Linux. The sandboxed
 launcher needs Nix Python, a Nix-installed Pi executable, and an explicit
-`--model openai/MODEL` or `--model openai-codex/MODEL` (or per-seat models).
-`openai` uses `OPENAI_API_KEY`. `openai-codex` uses your existing Pi Codex
-subscription login. Use `--pi-bin` to select the packaged binary if your usual
+`--model openai/MODEL`, `--model openai-codex/MODEL`, or `--model local/MODEL`
+(or per-seat models). `openai` uses `OPENAI_API_KEY`. `openai-codex` uses your
+existing Pi Codex subscription login. `local` uses a model server configured
+with `AW2_PI_LOCAL_BASE_URL` and needs no host-side credential; local seats
+are text-only unless listed in `AW2_PI_LOCAL_VISION`, and thinking levels
+other than `off` are rejected for local seats.
+`AW2_PI_LOCAL_CONTEXT_WINDOW` and `AW2_PI_LOCAL_MAX_TOKENS` optionally
+replace the context and output limits Pi assumes for local servers. Use
+`--pi-bin` to select the packaged binary if your usual
 `pi` command wraps it and writes to your home directory. See the
 [Pi sandbox policy and verification](docs/PI-SANDBOX.md).
 

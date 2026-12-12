@@ -8,7 +8,14 @@ from pathlib import Path
 from uuid import UUID
 
 from aw2_lab.match_contract import PlayerSlot
-from aw2_lab.pi_sandbox import SANDBOX_URL, SANDBOX_WORK, sandbox_model, sandbox_model_config
+from aw2_lab.pi_sandbox import (
+    SANDBOX_URL,
+    SANDBOX_WORK,
+    local_token_limits,
+    local_vision_models,
+    sandbox_model,
+    sandbox_model_config,
+)
 from aw2_lab.turn_brief import BriefFormat
 
 COMPACT_AI_TOOLS = (
@@ -108,13 +115,44 @@ def prepare_pi(
     command_directory = directory
     command_pacing = pacing.resolve()
     if sandboxed:
-        provider_id, _ = sandbox_model(model)
+        provider_id, model_name = sandbox_model(model)
         server["url"] = SANDBOX_URL + "/mcp/"
         del server["headers"]
-        (agent / "models.json").write_text(
-            json.dumps({"providers": {provider_id: sandbox_model_config(provider_id)}}) + "\n"
+        local_vision = model_name in local_vision_models()
+        context_window, max_tokens = (
+            local_token_limits() if provider_id == "local" else (None, None)
         )
-        (agent / "settings.json").write_text('{"transport":"sse"}\n')
+        (agent / "models.json").write_text(
+            json.dumps(
+                {
+                    "providers": {
+                        provider_id: sandbox_model_config(
+                            provider_id,
+                            model_name,
+                            local_vision=local_vision,
+                            context_window=context_window,
+                            max_tokens=max_tokens,
+                        )
+                    }
+                }
+            )
+            + "\n"
+        )
+        settings_content: dict[str, object] = {"transport": "sse"}
+        if context_window is not None:
+            # Pi's default compaction reserve (16384) and recent-history target
+            # (20000) are sized for its assumed 128k window. Against a smaller
+            # declared local window the reserve would push the compaction
+            # threshold negative and the retained recent history could exceed the
+            # whole window, so scale both to the window the server honors. The
+            # retained target also stays 4096 tokens below the threshold so the
+            # summary, system prompt, and tool definitions still fit the window.
+            reserve_tokens = min(16384, context_window // 4)
+            settings_content["compaction"] = {
+                "reserveTokens": reserve_tokens,
+                "keepRecentTokens": max(0, min(20000, context_window - reserve_tokens - 4096)),
+            }
+        (agent / "settings.json").write_text(json.dumps(settings_content) + "\n")
         (directory / "sessions").mkdir(exist_ok=True, mode=0o700)
         environment: dict[str, str] = {}
         command_directory = SANDBOX_WORK

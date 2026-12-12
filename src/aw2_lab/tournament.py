@@ -14,7 +14,7 @@ import shutil
 import sys
 import tempfile
 import tomllib
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -34,6 +34,11 @@ from aw2_lab.checkpoint_store import CheckpointStore
 from aw2_lab.map_catalog import MAPS_BY_ID, MapId
 from aw2_lab.match_contract import CoId, CommandStatus, MatchLifecycle, PlayerSlot
 from aw2_lab.match_events import CommandUpdatedEvent, MatchEvent
+from aw2_lab.pi_sandbox import (
+    sandbox_model,
+    validate_local_server_config,
+    validate_local_thinking,
+)
 from aw2_lab.play_resume import DEFAULT_THINKING, Thinking
 from aw2_lab.sdk import SDKError
 from aw2_lab.state_model import VersusOutcome
@@ -916,6 +921,43 @@ def preflight(args: argparse.Namespace) -> None:
         raise TournamentError("AI tournaments require Pi. Set --pi-bin to the Pi executable.")
 
 
+def unscored_models(tournament: Tournament) -> list[str]:
+    """Models of the games that can still be played, in slot order.
+
+    Every game carries concrete slots — playoff games are only scheduled once
+    the previous round has settled and been saved — so this covers exactly the
+    seats a resume still has to run.
+    """
+    return [
+        model
+        for game in tournament.games
+        if game.result is None
+        for model in (game.slot_1, game.slot_2)
+    ]
+
+
+def validate_sandbox_roster(tournament: Tournament, models: Iterable[str] | None = None) -> None:
+    """Fail before any storage when sandboxed local seats cannot run the roster.
+
+    A sandboxed tournament with a local/MODEL seat and a thinking level other
+    than off can never complete a game, so reject the whole roster up front
+    instead of saving a doomed report (run) or appending another failed attempt
+    on every resume. A local seat also needs the well-formed operator server
+    settings PiSandbox.load requires, checked here for the same reason.
+
+    ``models`` limits the check to the seats that can still play; resume passes
+    the unscored games' models so an eliminated entrant cannot block a
+    hosted-only playoff resume.
+    """
+    settings = tournament.play_settings
+    if not settings.sandbox_pi:
+        return
+    checked = set(tournament.config.models if models is None else models)
+    validate_local_thinking(checked, settings.thinking or DEFAULT_THINKING)
+    if any(sandbox_model(model)[0] == "local" for model in checked):
+        validate_local_server_config()
+
+
 def main(argv: list[str] | None = None) -> None:
     cli = parser()
     args = cli.parse_args(argv)
@@ -943,6 +985,7 @@ def main(argv: list[str] | None = None) -> None:
             )
             tournament = Tournament.create(config, settings)
             preflight(args)
+            validate_sandbox_roster(tournament)
             directory = resolve_storage_root(
                 args.run_dir
                 or Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
@@ -961,6 +1004,7 @@ def main(argv: list[str] | None = None) -> None:
                     show_status(tournament)
                     return
                 preflight(args)
+                validate_sandbox_roster(tournament, unscored_models(tournament))
             print(f"Tournament report · {directory / REPORT_NAME}", flush=True)
             show_status(tournament)
             if (
