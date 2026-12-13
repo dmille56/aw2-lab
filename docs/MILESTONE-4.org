@@ -800,6 +800,24 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     outcomes in three pairs. The profile is opt-in. Full-game strength
     remains to be measured.
 
+*** TODO Make the compact MCP profile the default for AI seats
+    Compact met the paired-benchmark threshold above and cuts model-facing
+    reply bytes by 80%, which also lowers per-turn latency and helps local
+    seats finish inside =--ai-turn-timeout=. Promote it from opt-in to the
+    default for =aw2-lab play=, the AI MCP benchmark, and tournament settings.
+    - [ ] Run the deferred side-swapped full-game evaluation of compact vs
+      standard to assess match strength before flipping the default; record
+      the paired results here.
+    - [ ] Change the =--ai-mcp-profile= default in the play and benchmark
+      CLIs and the tournament play settings to =compact=, keeping =standard=
+      selectable for comparisons.
+    - [ ] Keep resume compatible: saved runs retain their recorded profile,
+      and older =standard= manifests keep playing with =standard=.
+    - [ ] Update the README, MCP integration guidance, and the tournament
+      view/comparison surfaces to describe the new default.
+    - [ ] Cover the new default with ROM-independent tests and require
+      =pre-commit run --all-files= to pass.
+
 *** DONE Find what helps the AW2 model reason better
     Reuse the headless Bean Island benchmark with =openai/gpt-6-luna= at
     =medium= for 20 model turns. Vary only the initial turn brief. Keep
