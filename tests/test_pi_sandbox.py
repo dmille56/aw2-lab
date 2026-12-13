@@ -34,6 +34,7 @@ from aw2_lab.pi_sandbox import (
     local_token_limits,
     local_vision_models,
     relay_app,
+    resolve_local_thinking,
     sandbox_model,
     sandbox_model_config,
     sandbox_relay,
@@ -274,6 +275,28 @@ def test_local_thinking_rejected_for_sandbox_seats():
     validate_local_thinking([], "xhigh")
     with pytest.raises(ValueError, match="--thinking off"):
         validate_local_thinking(["openai/model", "local/model"], "medium")
+
+
+def test_resolver_defaults_unset_thinking_off_for_local_seats(caplog):
+    # An unset level with a sandboxed local seat downgrades to off with a
+    # warning instead of failing the run or recording a clamped-away level.
+    with caplog.at_level("WARNING", logger="aw2_lab.pi_sandbox"):
+        assert resolve_local_thinking(["local/model"], None) == "off"
+    assert "thinking defaults to off" in caplog.text
+
+
+def test_resolver_keeps_launcher_default_without_a_local_seat(caplog):
+    with caplog.at_level("WARNING", logger="aw2_lab.pi_sandbox"):
+        assert resolve_local_thinking(["openai/model", "openai-codex/model"], None) == "medium"
+        assert resolve_local_thinking([], None) == "medium"
+    assert caplog.text == ""
+
+
+def test_resolver_passes_explicit_levels_through_and_keeps_conflicts_loud():
+    assert resolve_local_thinking(["local/model"], "off") == "off"
+    assert resolve_local_thinking(["openai/model"], "high") == "high"
+    with pytest.raises(ValueError, match="--thinking off"):
+        resolve_local_thinking(["local/model", "openai/model"], "medium")
 
 
 @pytest.mark.anyio

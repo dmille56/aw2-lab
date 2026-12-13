@@ -101,10 +101,10 @@ AW2_PI_LOCAL_BASE_URL=http://127.0.0.1:12082/v1 \
   --thinking off --no-browser
 ```
 
-`play` defaults to `medium` thinking, and a sandboxed `local/MODEL` seat
-rejects any level other than `off` (see below), so the example passes
-`--thinking off` explicitly; without it the launcher exits before the match
-starts.
+With `--thinking` unset, the launcher keeps its `medium` default for hosted
+seats but downgrades to `off` with a warning when a sandboxed `local/MODEL`
+seat is present (see below); the example passes `--thinking off` explicitly
+so the intent is recorded without the warning.
 
 The relay forwards validated chat-completions requests to
 `AW2_PI_LOCAL_BASE_URL/chat/completions` and sends no Authorization header:
@@ -132,9 +132,10 @@ seats accept inline data-URL screenshots, and the relay refuses image parts
 for every other local model. Structured content parts must declare a
 supported type: vLLM accepts type-less shorthands such as `{"image_url": ...}`
 as media and fetches them, so the relay refuses every untyped part instead of
-letting the server resolve media the relay never validated. Local models are declared non-reasoning, so the
-launcher rejects `--thinking` levels other than `off` for runs with a
-`local/MODEL` seat instead of recording a level Pi clamps to off. A mixed
+letting the server resolve media the relay never validated. Local models are declared non-reasoning, so an
+unset `--thinking` defaults to `off` with a warning for runs with a
+`local/MODEL` seat instead of recording a level Pi clamps to off, while an
+explicit non-`off` level is still rejected before the run starts. A mixed
 hosted/local run therefore plays every seat at `off`; recording an effective
 level per model would change the match and benchmark record shape, so the
 launcher keeps the single run-level value honest instead.

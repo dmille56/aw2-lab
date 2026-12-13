@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import os
 import re
 import shutil
@@ -29,6 +30,9 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from aw2_lab.pi_auth import CodexAuth, PiAuthError
+from aw2_lab.play_resume import DEFAULT_THINKING, Thinking
+
+_LOG = logging.getLogger(__name__)
 
 SANDBOX_PORT = 43127
 SANDBOX_URL = f"http://127.0.0.1:{SANDBOX_PORT}"
@@ -152,6 +156,12 @@ def validate_local_server_config() -> None:
     local_token_limits()
 
 
+LOCAL_THINKING_CONFLICT = (
+    "Local sandbox models are declared non-reasoning and Pi clamps their "
+    "thinking level to off; use --thinking off when a seat uses local/MODEL"
+)
+
+
 def validate_local_thinking(models: Iterable[str], thinking: str | None) -> None:
     """Reject thinking levels a sandboxed local seat cannot honor.
 
@@ -168,10 +178,34 @@ def validate_local_thinking(models: Iterable[str], thinking: str | None) -> None
         and thinking != "off"
         and any(sandbox_model(model)[0] == "local" for model in models)
     ):
-        raise ValueError(
-            "Local sandbox models are declared non-reasoning and Pi clamps their "
-            "thinking level to off; use --thinking off when a seat uses local/MODEL"
-        )
+        raise ValueError(LOCAL_THINKING_CONFLICT)
+
+
+def resolve_local_thinking(models: Iterable[str], thinking: Thinking | None) -> str:
+    """Return the effective thinking level for a run's model roster.
+
+    An unset level keeps the launcher default, but a local seat is declared
+    non-reasoning and Pi clamps it to off, so the implicit default downgrades
+    to off with a warning instead of recording a level that never runs. An
+    explicit non-off level still fails loudly, because a silent clamp would
+    also strip reasoning from hosted seats in a mixed run.
+
+    Rosters may carry any Pi model string, so the local-seat check reads the
+    provider prefix leniently; sandbox-only provider validation stays in
+    sandbox_model and PiSandbox.load.
+    """
+    has_local = any((model or "").partition("/")[0] == "local" for model in models)
+    if thinking is None:
+        if has_local:
+            _LOG.warning(
+                "Local sandbox models are declared non-reasoning; thinking defaults to "
+                "off. Pass --thinking off to run without this warning."
+            )
+            return "off"
+        return DEFAULT_THINKING
+    if thinking != "off" and has_local:
+        raise ValueError(LOCAL_THINKING_CONFLICT)
+    return thinking
 
 
 def sandbox_model_config(

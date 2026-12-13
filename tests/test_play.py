@@ -4,6 +4,7 @@ import asyncio
 import json
 import sys
 from collections import namedtuple
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -493,6 +494,72 @@ async def test_startup_failure_stops_owned_server_and_keeps_private_state(tmp_pa
     with pytest.raises(play.PlayError, match="already exists"):
         await play.run(args)
     assert len(servers) == 1
+
+
+@pytest.mark.anyio
+async def test_sandboxed_local_seat_defaults_thinking_off_and_rejects_explicit_levels(
+    tmp_path, monkeypatch, caplog
+):
+    rom, assets = tmp_path / "rom.gba", tmp_path / "assets"
+    rom.touch()
+    assets.mkdir()
+    (assets / "index.html").write_text('<meta name="aw2-local-launch" content="1">')
+
+    class Sandbox:
+        executable = Path("/nix/store/sandboxed-pi")
+
+        async def check_provider_auth(self):
+            return None
+
+    monkeypatch.setattr(play.shutil, "which", lambda executable: "/nix/store/pi")
+    monkeypatch.setattr(play, "PiSandbox", SimpleNamespace(load=Mock(return_value=Sandbox())))
+    serve = AsyncMock()
+    monkeypatch.setattr(play, "_serve_run", serve)
+
+    # An unset level with a sandboxed local seat runs at off and records the
+    # effective level, announced with a warning instead of a hard failure.
+    args = play.parser().parse_args(
+        [
+            "ai-vs-player",
+            "--rom",
+            str(rom),
+            "--client-dist",
+            str(assets),
+            "--sandbox-pi",
+            "--model",
+            "local/model",
+            "--run-dir",
+            str(tmp_path / "run"),
+        ]
+    )
+    with caplog.at_level("WARNING", logger="aw2_lab.pi_sandbox"):
+        await play.run(args, stop=asyncio.Event())
+    options = serve.await_args.args[0]
+    assert options.thinking == "off"
+    assert serve.await_args.kwargs["sandbox"] is not None
+    assert "thinking defaults to off" in caplog.text
+
+    # An explicit non-off level still fails loudly before any storage happens.
+    explicit = play.parser().parse_args(
+        [
+            "ai-vs-player",
+            "--rom",
+            str(rom),
+            "--client-dist",
+            str(assets),
+            "--sandbox-pi",
+            "--model",
+            "local/model",
+            "--thinking",
+            "high",
+            "--run-dir",
+            str(tmp_path / "rejected"),
+        ]
+    )
+    with pytest.raises(ValueError, match="--thinking off"):
+        await play.run(explicit, stop=asyncio.Event())
+    assert serve.await_count == 1
+    assert not (tmp_path / "rejected").exists()
 
 
 @pytest.mark.anyio

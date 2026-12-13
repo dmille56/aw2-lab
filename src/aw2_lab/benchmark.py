@@ -51,7 +51,8 @@ from aw2_lab.match_contract import (
     MatchLifecycle,
     PlayerSlot,
 )
-from aw2_lab.pi_sandbox import LocalServer, PiSandbox, validate_local_thinking
+from aw2_lab.pi_sandbox import LocalServer, PiSandbox, resolve_local_thinking
+from aw2_lab.play_resume import DEFAULT_THINKING
 from aw2_lab.replay import open_replay
 from aw2_lab.sdk import AsyncAW2Client, SDKError
 from aw2_lab.state_validation import load_battle_layout
@@ -464,7 +465,11 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--thinking",
         choices=("off", "minimal", "low", "medium", "high", "xhigh", "max"),
-        default="medium",
+        default=None,
+        help=(
+            "reasoning level for the benchmark; unset keeps the launcher default, "
+            "which downgrades to off with a warning when a model is local/MODEL"
+        ),
     )
     run.add_argument("--ai-turn-timeout", type=play.positive, default=600)
     run.add_argument("--pi-bin", default=os.environ.get("AW2_PI_BIN", "pi"))
@@ -494,9 +499,13 @@ def main(argv: list[str] | None = None) -> None:
             raise BenchmarkError("Pi is required to run the benchmark. Use --pi-bin to select it.")
         sandbox = None
         if args.sandbox_pi:
-            validate_local_thinking(args.model, args.thinking)
+            args = argparse.Namespace(
+                **vars(args) | {"thinking": resolve_local_thinking(args.model, args.thinking)}
+            )
             sandbox = PiSandbox.load(executable, args.model)
             executable = str(sandbox.executable)
+        elif args.thinking is None:
+            args = argparse.Namespace(**vars(args) | {"thinking": DEFAULT_THINKING})
         candidate = args.prompt_file.expanduser().read_text().strip() if args.prompt_file else None
         if candidate == "":
             raise BenchmarkError("The candidate prompt file is empty.")

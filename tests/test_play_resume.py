@@ -99,7 +99,10 @@ async def test_resume_reuses_the_original_match_and_ai_seat(saved_match, tmp_pat
     assert (old_logs / "turn-11.jsonl").read_text() == "interrupted turn"
 
 
-def test_resume_uses_launcher_default_when_legacy_settings_have_no_thinking(saved_match, tmp_path):
+@pytest.mark.anyio
+async def test_resume_uses_launcher_default_when_legacy_settings_have_no_thinking(
+    saved_match, tmp_path, monkeypatch
+):
     metadata, *_ = saved_match
     replace_private_file(
         tmp_path / "match.json",
@@ -108,7 +111,15 @@ def test_resume_uses_launcher_default_when_legacy_settings_have_no_thinking(save
     run = load_play_run(tmp_path)
     assert run.metadata.host_settings.thinking is None
     args = play.resume_parser().parse_args([str(tmp_path)])
-    assert play.resume_settings(args, run).thinking == "medium"
+    # resume_settings keeps the legacy gap unset; the launcher applies its
+    # default (or the local-seat downgrade) before serving the run.
+    assert play.resume_settings(args, run).thinking is None
+    monkeypatch.setattr(play, "validate_runtime", lambda args: None)
+    monkeypatch.setattr(play.shutil, "which", lambda executable: "/bin/pi")
+    serve = AsyncMock()
+    monkeypatch.setattr(play, "_serve_run", serve)
+    await play.run(args, stop=asyncio.Event())
+    assert serve.await_args.args[0].thinking == "medium"
 
 
 def test_resume_legacy_mixed_run_requires_the_original_seat(saved_match, tmp_path):

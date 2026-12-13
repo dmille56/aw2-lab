@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import fcntl
+import itertools
 import json
 import os
 import random
@@ -35,9 +36,9 @@ from aw2_lab.map_catalog import MAPS_BY_ID, MapId
 from aw2_lab.match_contract import CoId, CommandStatus, MatchLifecycle, PlayerSlot
 from aw2_lab.match_events import CommandUpdatedEvent, MatchEvent
 from aw2_lab.pi_sandbox import (
+    resolve_local_thinking,
     sandbox_model,
     validate_local_server_config,
-    validate_local_thinking,
 )
 from aw2_lab.play_resume import DEFAULT_THINKING, Thinking
 from aw2_lab.sdk import SDKError
@@ -296,12 +297,23 @@ class Tournament(TournamentModel):
                 games.extend(mirrored_games(name, group, first, second, config.maps))
             else:
                 games.append(Game(id=name, pairing=group, slot_1=first, slot_2=second))
+        if settings.thinking is None:
+            # An unset level resolves like the play launcher for sandboxed
+            # rosters (off with a warning when a local seat is present);
+            # everything else keeps the medium default. Explicit levels stay
+            # untouched so the sandbox roster preflight can still reject a
+            # doomed combination.
+            settings = settings.model_copy(
+                update={
+                    "thinking": resolve_local_thinking(config.models, settings.thinking)
+                    if settings.sandbox_pi
+                    else DEFAULT_THINKING
+                }
+            )
         return cls(
             config=config,
             match_configuration=config.match_configuration(),
-            play_settings=settings
-            if settings.thinking is not None
-            else settings.model_copy(update={"thinking": DEFAULT_THINKING}),
+            play_settings=settings,
             groups=groups,
             games=games,
         )
@@ -868,7 +880,20 @@ async def execute(args: argparse.Namespace, directory: Path, tournament: Tournam
     config = validate_configuration(tournament.match_configuration)
     stop = asyncio.Event()
     settings = tournament.play_settings.model_dump(exclude={"game_timeout"})
-    settings["thinking"] = tournament.play_settings.thinking or DEFAULT_THINKING
+    thinking: str | None = tournament.play_settings.thinking
+    if thinking is None and tournament.play_settings.sandbox_pi:
+        # A saved sandboxed report can carry an unset level; resolve it from
+        # the entrants that can still appear instead of failing every game.
+        thinking = resolve_local_thinking(unresolved_entrants(tournament), thinking)
+        if not any(game.attempts for game in tournament.games):
+            # Record the effective level only while no game has been attempted
+            # yet. Once earlier attempts exist their level is unknown, so the
+            # tournament-wide value stays unset rather than being overwritten
+            # with the level chosen for the remaining games.
+            tournament.play_settings = tournament.play_settings.model_copy(
+                update={"thinking": thinking}
+            )
+    settings["thinking"] = thinking or DEFAULT_THINKING
 
     async def play_game(
         game: Game,
@@ -936,14 +961,104 @@ def unscored_models(tournament: Tournament) -> list[str]:
     ]
 
 
+# Projecting every outcome of a group's pending games costs three outcomes per
+# game, so cap the games a resume will enumerate. Past this the group-stage
+# resume falls back to the coarser points check rather than stall; multi-map
+# series with a scored-out entrant are the only realistic way to hit it.
+_PROJECTION_MAX_PENDING = 9
+_PROJECTION_OUTCOMES: tuple[Outcome, ...] = ("slot_1", "slot_2", "draw")
+
+
+def _can_still_qualify(members: tuple[str, ...], games: list[Game], seats: int) -> set[str]:
+    """Members of an unsettled group that can still finish in a qualifying place.
+
+    Mirrors advance() and rank_group(): the cut is the top ``seats`` by
+    (-points, -mini_table, -wins, seed order). Each pending game is projected
+    onto every outcome (slot_1 win, slot_2 win, draw) and a member stays in the
+    set when any outcome seats it in the cut, so an entrant is dropped only
+    once no remaining result can place it in a qualification place. The seed
+    tiebreak matters — an entrant tied on points can still be seated by seeding
+    or dropped by it, which a points-only check cannot see. Callers keep the
+    pending-game count within ``_PROJECTION_MAX_PENDING`` so this stays cheap.
+    """
+    scored = [game for game in games if game.result is not None]
+    pending = [game for game in games if game.result is None]
+    candidates: set[str] = set()
+    for outcomes in itertools.product(_PROJECTION_OUTCOMES, repeat=len(pending)):
+        projected = scored + [
+            game.model_copy(update={"result": GameResult(match_id=uuid4(), outcome=outcome)})
+            for game, outcome in zip(pending, outcomes)
+        ]
+        candidates.update(row.model for row in rank_group(members, projected)[:seats])
+    return candidates
+
+
+def unresolved_entrants(tournament: Tournament) -> list[str]:
+    """Models that can still appear in a game, sorted.
+
+    Covers every unscored game's seats plus the entrants a round can still
+    seat, since the next round is only scheduled once the whole stage has
+    settled. During the group stage those are the qualifiers of a settled group
+    plus the members of an unsettled group that can still overtake the cut (a
+    single group sends everyone to the playoffs; larger brackets the top two,
+    mirroring advance()). During the playoffs they are the winners of a settled
+    current-round series, plus the losers while those losers can still reach the
+    bronze-medal game. Entrants already eliminated stay out, so a hosted-only
+    resume keeps the launcher default instead of downgrading.
+    """
+    models = set(unscored_models(tournament))
+    open_pairings = {game.pairing for game in tournament.games if game.result is None}
+    if tournament.stage == "groups":
+        single_group = len(tournament.groups) == 1
+        for group, standings in tournament.group_standings().items():
+            if group in open_pairings:
+                # An unsettled group has no fixed qualifiers yet. Keep a member
+                # only while some remaining outcome can still seat it in a
+                # qualification place, so an entrant already unable to reach the
+                # cut stays out even though other matchups are still pending.
+                seats = len(standings) if single_group else 2
+                members = tuple(tournament.groups[group])
+                group_games = [game for game in tournament.games if game.pairing == group]
+                pending = [game for game in group_games if game.result is None]
+                pending_models = {model for game in pending for model in (game.slot_1, game.slot_2)}
+                if len(pending_models) == len(standings):
+                    # Every member still has a game to play, so the unscored
+                    # seats already keep the whole group.
+                    continue
+                if len(pending) <= _PROJECTION_MAX_PENDING:
+                    models.update(_can_still_qualify(members, group_games, seats))
+                else:
+                    # More pending games than the projection budget allows;
+                    # fall back to the points check, which over-includes rather
+                    # than risk dropping an entrant that can still play.
+                    for row in standings:
+                        ahead = sum(1 for other in standings if other.points > row.points)
+                        if ahead < seats:
+                            models.add(row.model)
+            else:
+                qualifiers = standings if single_group else standings[:2]
+                models.update(row.model for row in qualifiers)
+    else:
+        for name, standing in tournament.series_standings().items():
+            if name in open_pairings or not name.startswith(tournament.stage):
+                continue
+            if standing.winner is not None:
+                models.add(standing.winner)
+            if tournament.stage == "semifinal" and standing.loser is not None:
+                models.add(standing.loser)
+    return sorted(models)
+
+
 def validate_sandbox_roster(tournament: Tournament, models: Iterable[str] | None = None) -> None:
     """Fail before any storage when sandboxed local seats cannot run the roster.
 
-    A sandboxed tournament with a local/MODEL seat and a thinking level other
-    than off can never complete a game, so reject the whole roster up front
-    instead of saving a doomed report (run) or appending another failed attempt
-    on every resume. A local seat also needs the well-formed operator server
-    settings PiSandbox.load requires, checked here for the same reason.
+    A sandboxed tournament with a local/MODEL seat and an explicit thinking
+    level other than off can never complete a game, so reject the whole roster
+    up front instead of saving a doomed report (run) or appending another
+    failed attempt on every resume. An unset level resolves like the play
+    launcher: off with a warning, since Pi clamps local seats to off anyway.
+    A local seat also needs the well-formed operator server settings
+    PiSandbox.load requires, checked here for the same reason.
 
     ``models`` limits the check to the seats that can still play; resume passes
     the unscored games' models so an eliminated entrant cannot block a
@@ -953,8 +1068,13 @@ def validate_sandbox_roster(tournament: Tournament, models: Iterable[str] | None
     if not settings.sandbox_pi:
         return
     checked = set(tournament.config.models if models is None else models)
-    validate_local_thinking(checked, settings.thinking or DEFAULT_THINKING)
-    if any(sandbox_model(model)[0] == "local" for model in checked):
+    resolve_local_thinking(checked, settings.thinking)
+    # Resolve every entrant's provider, not just until the first local seat:
+    # sandbox_model raises for an unsupported provider, and a short-circuiting
+    # any() would let one hide behind a local entrant and slip past the
+    # before-storage preflight into a game Pi rejects mid-run.
+    providers = [sandbox_model(model)[0] for model in checked]
+    if "local" in providers:
         validate_local_server_config()
 
 

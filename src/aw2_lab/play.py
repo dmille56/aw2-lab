@@ -51,7 +51,7 @@ from aw2_lab.local_launch import LocalLaunch
 from aw2_lab.map_catalog import MAPS_BY_ID
 from aw2_lab.match_contract import CO_ID_VALUES, CommandStatus, MatchLifecycle, PlayerSlot
 from aw2_lab.match_events import EventSubscription, MatchEvent, MatchUpdatedEvent, SnapshotEvent
-from aw2_lab.pi_sandbox import LocalServer, PiSandbox, sandbox_relay, validate_local_thinking
+from aw2_lab.pi_sandbox import LocalServer, PiSandbox, resolve_local_thinking, sandbox_relay
 from aw2_lab.play_resume import (
     DEFAULT_THINKING,
     HostSettings,
@@ -242,7 +242,11 @@ def add_ai_arguments(result: argparse.ArgumentParser, *, resuming: bool = False)
     result.add_argument(
         "--thinking",
         choices=("off", "minimal", "low", "medium", "high", "xhigh", "max"),
-        default=None if resuming else DEFAULT_THINKING,
+        default=None,
+        help=(
+            "reasoning level for AI seats; unset keeps the launcher default, "
+            "which downgrades to off with a warning when a sandboxed seat is local/MODEL"
+        ),
     )
     result.add_argument("--ai-turn-timeout", type=positive, default=None if resuming else 600)
     result.add_argument(
@@ -780,10 +784,14 @@ async def run(
             )
         sandbox = None
         if args.sandbox_pi and executable:
-            validate_local_thinking(models.values(), args.thinking)
+            thinking = resolve_local_thinking(models.values(), args.thinking)
+            if thinking != args.thinking:
+                args = argparse.Namespace(**vars(args) | {"thinking": thinking})
             sandbox = PiSandbox.load(executable, models.values())
             await sandbox.check_provider_auth()
             executable = str(sandbox.executable)
+        elif slots and args.thinking is None:
+            args = argparse.Namespace(**vars(args) | {"thinking": DEFAULT_THINKING})
         if resumed is None:
             try:
                 root.mkdir(parents=True, mode=0o700)
@@ -824,7 +832,7 @@ def resume_settings(args: argparse.Namespace, run: SavedPlayRun) -> argparse.Nam
         "mode": mode,
         "human_slot": human_slot,
         "emulator_mode": run.manifest.emulator_mode,
-        "thinking": args.thinking or (saved.thinking if saved else None) or DEFAULT_THINKING,
+        "thinking": args.thinking or (saved.thinking if saved else None),
         "ai_mcp_profile": args.ai_mcp_profile or (saved.ai_mcp_profile if saved else "standard"),
         "sandbox_pi": bool(args.sandbox_pi or (saved and saved.sandbox_pi)),
         "ai_turn_timeout": args.ai_turn_timeout or (saved.ai_turn_timeout if saved else 600),
