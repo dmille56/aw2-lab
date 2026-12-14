@@ -41,6 +41,11 @@ If finishes_this_turn is true, an in-place move_capture with an empty path
 can finish it. If that flag is absent, the outcome is unknown. Moving away
 forfeits points_captured.
 
+property_ownership rows are [tile, owner_slot, terrain_class], with owner 0
+for neutral. A fourth element holds the capture points your own unit has
+earned on that property when known. Use it to see who holds which properties
+and how far your captures stand from finishing.
+
 capture_opportunities rows are [unit_id, tile, path, owner_slot,
 points_captured, finishes_this_turn, enemy_unit_ids]. Owner 0 is neutral.
 An empty enemy_unit_ids list means no reply was found on the current board.

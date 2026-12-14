@@ -19,7 +19,7 @@ from aw2_lab.match_contract import CO_ID_VALUES, CommandStatus, PlayerSlot
 
 # Value-equal stand-in for BattleState so the launcher can tell a committed
 # change from a rolled-back or absent one.
-_Battle = namedtuple("_Battle", "day active_player_slot units")
+_Battle = namedtuple("_Battle", "day active_player_slot units properties", defaults=((),))
 
 
 @pytest.mark.parametrize(

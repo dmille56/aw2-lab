@@ -830,7 +830,7 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     path keeps =standard= runs on =standard=, so the flip is reversible while
     the evaluation completes.
 
-*** TODO Add property ownership and capture progress to the compact brief
+*** DONE Add property ownership and capture progress to the compact brief
     Human request (2026-12-13): the compact brief exposes no ownership map,
     and =capture_in_progress= only appears when a committed state payload is
     passed, so compact seats cannot see who owns which properties or how far
@@ -840,15 +840,27 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     points where known, and ensure =get_turn_brief= populates capture
     progress in the compact profile without requiring the caller to fetch
     state first. Keep absent values omitted per the compact-brief rules.
-    - [ ] Extend =CompactTurnBrief= and the =get_turn_brief= compact path in
+    - [X] Extend =CompactTurnBrief= and the =get_turn_brief= compact path in
       =src/aw2_lab/turn_brief.py=; decide whether ownership rows replace or
-      accompany the owner data in =capture_opportunities=.
-    - [ ] Update the compact-brief section in =docs/MCP-TOOLS.md= and the
+      accompany the owner data in =capture_opportunities=. Decision: the new
+      =property_ownership= field accompanies =capture_opportunities=, whose
+      rows keep each capture candidate's own owner and progress data. Rows
+      are =[tile, owner_slot, terrain_name]= with a fourth capture-points
+      element appended only when an allied unit is mid-capture on the tile.
+      =get_turn_brief= and =play_action= already pass the committed state to
+      the compact profile, so ownership and =capture_in_progress= populate
+      without any caller fetch. Review follow-up (2026-12-13): the map moved
+      into =build_turn_brief= so the standard brief carries the same
+      =PropertyOwnership= rows, the docs and prompts say "own unit" to match
+      the established own-slot capture convention, and a property-heavy size
+      regression test keeps compact replies smaller than standard ones.
+    - [X] Update the compact-brief section in =docs/MCP-TOOLS.md= and the
       =aw2_lab/ai_host.py= prompt guidance describing the compact brief.
-    - [ ] Cover the new fields with ROM-independent tests in
+    - [X] Cover the new fields with ROM-independent tests in
       =tests/test_mcp_tools.py=; keep compact replies smaller than standard
       ones.
-    - [ ] Run =pre-commit run --all-files= and record the result here.
+    - [X] Run =pre-commit run --all-files= and record the result here: all
+      hooks passed (2026-12-13), including pytest.
 
 *** DONE Find what helps the AW2 model reason better
     Reuse the headless Bean Island benchmark with =openai/gpt-6-luna= at

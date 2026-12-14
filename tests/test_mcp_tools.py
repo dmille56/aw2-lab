@@ -40,7 +40,7 @@ from aw2_lab.state_model import (
     ValueStatus,
     Weather,
 )
-from aw2_lab.turn_brief import build_turn_brief, compact_turn_brief
+from aw2_lab.turn_brief import PropertyOwnership, build_turn_brief, compact_turn_brief
 
 
 @asynccontextmanager
@@ -127,6 +127,7 @@ async def test_turn_brief_binds_read_only_choices_to_the_authenticated_slot(
             compact = payload(compact_reply)
             assert compact["format"] == "compact" and compact["revision"] == brief["revision"]
             assert compact["ready_units"][0] == ["1", "Infantry", [0, 0], 10]
+            assert compact["property_ownership"]
             assert "reachable_tiles" not in compact
             assert "capture_in_progress" not in compact
             assert len(compact_reply["content"][0]["text"]) < len(json.dumps(brief))
@@ -393,6 +394,20 @@ async def test_turn_brief_binds_read_only_choices_to_the_authenticated_slot(
         assert capture_entries(capturing) == [
             {"unit_id": "1", "tile": [0, 0], "points_captured": 10, "finishes_this_turn": True}
         ]
+        captured_snapshot = with_battle(capturing)
+        captured_brief = build_turn_brief(captured_snapshot, PlayerSlot.SLOT_1)
+        assert captured_brief.property_ownership == (
+            PropertyOwnership(
+                tile=Coordinate(x=0, y=0),
+                owner_slot=0,
+                terrain_class="City",
+                capture_points=10,
+            ),
+        )
+        assert compact_turn_brief(captured_brief).property_ownership == (((0, 0), 0, "City", 10),)
+        assert compact_turn_brief(captured_brief, state=captured_snapshot).property_ownership == (
+            ((0, 0), 0, "City", 10),
+        )
         summary_battle = replace(
             capturing,
             players=(replace(player, funds=12_600), battle.players[1]),
@@ -418,6 +433,34 @@ async def test_turn_brief_binds_read_only_choices_to_the_authenticated_slot(
         assert compact_summary.capture_opportunities == (
             ("1", (0, 0), (), 2, 10, True, finish.enemy_unit_ids),
             ("1", (1, 0), ((1, 0),), 2, 0, False, start.enemy_unit_ids),
+        )
+        summary_snapshot = with_battle(summary_battle)
+        assert compact_turn_brief(
+            build_turn_brief(summary_snapshot, PlayerSlot.SLOT_1), state=summary_snapshot
+        ).property_ownership == (
+            ((0, 0), 2, "City", 10),
+            ((1, 0), 2, "City"),
+            ((0, 1), 1, "Base"),
+        )
+
+        # A property-heavy turn with few tactical options must stay compact.
+        property_heavy = replace(
+            battle,
+            units=(
+                replace(own, used_this_turn=True),
+                replace(opposing, used_this_turn=True),
+            ),
+            properties=tuple(
+                PropertyState(x, y, 6, (x + y) % 2 + 1) for x in range(12) for y in range(8)
+            ),
+        )
+        heavy_snapshot = with_battle(property_heavy)
+        heavy_standard = build_turn_brief(heavy_snapshot, PlayerSlot.SLOT_1)
+        heavy_compact = compact_turn_brief(heavy_standard, state=heavy_snapshot)
+        assert len(heavy_compact.property_ownership or ()) == 96
+        assert heavy_standard.property_ownership is not None
+        assert len(heavy_compact.model_dump_json(exclude_none=True)) < len(
+            heavy_standard.model_dump_json()
         )
         assert start.enemy_unit_ids == ("2",)
         assert compact_summary.purchase_targets is not None

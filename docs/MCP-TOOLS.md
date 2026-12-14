@@ -87,6 +87,15 @@ the 20-point capture. `finishes_this_turn` predicts an in-place
 is uncertain under the observed rules. Moving away loses that unit's
 capture progress.
 
+`property_ownership` maps the board whenever the battle is observed. The
+standard brief lists it as structured rows; compact rows are
+`[tile, owner_slot, terrain_class]`, with `owner_slot` 0 for neutral and
+`terrain_class` the decoded terrain name. A fourth element appends the
+capture points the brief's own unit has earned on that property when
+known; it is omitted otherwise, including in standard rows. The map
+accompanies `capture_opportunities`, whose rows keep each capture
+candidate's own owner and progress data.
+
 When CO Powers are enabled and readiness can be calculated, `co_power` includes
 the current meter, active state (0 inactive, 1 normal, 2 Super), and a
 `normal` and `super` option with readiness, required charge, and a short

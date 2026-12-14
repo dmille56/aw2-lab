@@ -69,6 +69,13 @@ class CaptureOpportunity(ContractModel):
     enemy_unit_ids: tuple[str, ...]
 
 
+class PropertyOwnership(ContractModel):
+    tile: Coordinate
+    owner_slot: int
+    terrain_class: str
+    capture_points: int | None = None
+
+
 class ReinforcementOption(ContractModel):
     unit_id: str
     destination: Coordinate
@@ -157,6 +164,7 @@ class TurnBrief(ContractModel):
     enemy_air_units: int | None = None
     enemy_airports: int | None = None
     capture_opportunities: tuple[CaptureOpportunity, ...] | None = None
+    property_ownership: tuple[PropertyOwnership, ...] | None = None
     enemy_capture_threats: tuple[EnemyCaptureThreat, ...] | None = None
     reinforcement_options: tuple[ReinforcementOption, ...] | None = None
     attack_comparisons: tuple[AttackComparison, ...] | None = None
@@ -177,6 +185,7 @@ UnitRow = tuple[str, str, TilePair, int]
 PurchaseRow = tuple[str, int]
 MovementRow = tuple[TilePair, tuple[TilePair, ...], bool]
 CaptureRow = tuple[str, TilePair, tuple[TilePair, ...], int, int, bool | None, tuple[str, ...]]
+OwnershipRow = tuple[TilePair, int, str] | tuple[TilePair, int, str, int]
 InterruptionRow = tuple[str, TilePair, DamageRange, Literal["guaranteed", "possible"]]
 EnemyCaptureRow = tuple[str, TilePair, int, int, tuple[InterruptionRow, ...]]
 ReinforcementRow = tuple[
@@ -249,6 +258,7 @@ class CompactTurnBrief(ContractModel):
     attack_comparisons: tuple[ComparisonRow, ...] | None = None
     movement_unit_id: str | None = None
     reachable_tiles: tuple[MovementRow, ...] | None = None
+    property_ownership: tuple[OwnershipRow, ...] | None = None
     capture_in_progress: tuple[CaptureProgress, ...] | None = None
     repair_tiles: tuple[TilePair, ...] | None = None
     load_options: tuple[tuple[str, tuple[TilePair, ...]], ...] | None = None
@@ -257,6 +267,29 @@ class CompactTurnBrief(ContractModel):
     attack_options: tuple[tuple[str, TilePair, TilePair, bool], ...] | None = None
     attack_damage: tuple[DamageRow, ...] | None = None
     enemy_replies: tuple[tuple[TilePair, tuple[str, ...]], ...] | None = None
+
+
+def _property_ownership(battle: BattleState, slot: int) -> tuple[PropertyOwnership, ...]:
+    """List every property with its owner and any own-slot capture points on it."""
+    progress: dict[TilePair, int] = {}
+    for unit in battle.units:
+        if (
+            unit.army_slot == slot
+            and not unit.embarked
+            and unit.unit_type in CAPTURE_UNIT_TYPES
+            and 0 < unit.capture_points < CAPTURE_POINTS_REQUIRED
+        ):
+            tile = (unit.x, unit.y)
+            progress[tile] = max(progress.get(tile, 0), unit.capture_points)
+    return tuple(
+        PropertyOwnership(
+            tile=Coordinate(x=prop.x, y=prop.y),
+            owner_slot=prop.owner_slot,
+            terrain_class=TERRAIN_NAMES.get(prop.terrain_class, f"Terrain {prop.terrain_class}"),
+            capture_points=progress.get((prop.x, prop.y)),
+        )
+        for prop in battle.properties
+    )
 
 
 def _capture_progress(state: StateResponse, brief: TurnBrief) -> tuple[CaptureProgress, ...]:
@@ -322,6 +355,12 @@ def compact_turn_brief(brief: TurnBrief, *, state: StateResponse | None = None) 
 
     def trade_row(trade: AttackTrade) -> TradeRow:
         return trade.unit_id, trade.dealt, trade.counterfire
+
+    def ownership_row(item: PropertyOwnership) -> OwnershipRow:
+        base = (item.tile.x, item.tile.y), item.owner_slot, item.terrain_class
+        if item.capture_points is None:
+            return base
+        return *base, item.capture_points
 
     facilities: dict[tuple[str, tuple[PurchaseRow, ...]], list[TilePair]] = {}
     for facility in brief.empty_facilities:
@@ -454,6 +493,11 @@ def compact_turn_brief(brief: TurnBrief, *, state: StateResponse | None = None) 
             if brief.enemy_replies is not None
             else None
         ),
+        property_ownership=(
+            tuple(map(ownership_row, brief.property_ownership))
+            if brief.property_ownership is not None
+            else None
+        ),
         capture_in_progress=(_capture_progress(state, brief) or None)
         if state is not None
         else None,
@@ -495,6 +539,8 @@ def build_turn_brief(
         or battle.active_player_slot != slot_number
     ):
         return brief
+    if ownership := _property_ownership(battle, slot_number):
+        brief = brief.model_copy(update={"property_ownership": ownership})
     if has_unsettled_map_cursor(observation.game_state):
         return brief.model_copy(update={"cursor_recovery_available": True, "day": battle.day})
     if observation.action_readiness is not ActionReadiness.READY:
