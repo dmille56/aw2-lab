@@ -131,6 +131,7 @@ def snapshot(directory: Path, run: tournament.Tournament) -> dict[str, object]:
         "podium": tournament.podium(series),
         "initial_elo": tournament.INITIAL_ELO,
         "thinking": run.play_settings.thinking,
+        "ai_mcp_profile": run.play_settings.ai_mcp_profile,
         "elo_history": [
             {"game_id": game_id, "ratings": ratings} for game_id, ratings in run.elo_history()
         ],

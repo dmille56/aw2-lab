@@ -236,8 +236,13 @@ def add_ai_arguments(result: argparse.ArgumentParser, *, resuming: bool = False)
     result.add_argument(
         "--ai-mcp-profile",
         choices=("standard", "compact"),
-        default=None if resuming else "standard",
-        help="model-facing MCP tools and turn replies (default: standard)",
+        default=None if resuming else "compact",
+        help=(
+            "model-facing MCP tools and turn replies (default: compact)"
+            if not resuming
+            else "model-facing MCP tools and turn replies "
+            "(default: the profile recorded with the saved run)"
+        ),
     )
     result.add_argument(
         "--thinking",
@@ -433,7 +438,7 @@ async def ai_player(
     stop: asyncio.Event,
     attempts: int = 3,
     log_mode: LogMode | None = None,
-    mcp_profile: BriefFormat = "standard",
+    mcp_profile: BriefFormat = "compact",
     render_initial_brief: Callable[[StateResponse, TurnBrief], str] | None = None,
     on_ai_cost: Callable[[PlayerSlot, InferenceCost], None] | None = None,
     on_ai_timing: Callable[[PlayerSlot, TurnMetrics], None] | None = None,

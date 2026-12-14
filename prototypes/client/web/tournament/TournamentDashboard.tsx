@@ -138,6 +138,7 @@ function TournamentProgress({
       )}
       <div id="activity">
         <span>AI thinking level · {data.thinking ?? "Unavailable"}</span>
+        <span>AI tool profile · {data.ai_mcp_profile}</span>
         {data.status === "running" && (
           <span className={stale ? "warning" : undefined}>
             {heartbeat

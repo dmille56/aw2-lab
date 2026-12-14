@@ -94,6 +94,9 @@ def main() -> int:
         executable=args.pi_bin,
         model=args.model,
         prompt=(ROOT / "examples" / "pi-host" / "system.md").read_text(),
+        # The example host demonstrates the full MCP surface; the launcher
+        # profiles (compact default) apply to aw2-lab play and tournaments.
+        mcp_profile="standard",
         sandboxed=args.sandbox_pi,
     )
     if args.prepare_only:

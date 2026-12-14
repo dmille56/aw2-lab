@@ -806,17 +806,29 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     seats finish inside =--ai-turn-timeout=. Promote it from opt-in to the
     default for =aw2-lab play=, the AI MCP benchmark, and tournament settings.
     - [ ] Run the deferred side-swapped full-game evaluation of compact vs
-      standard to assess match strength before flipping the default; record
-      the paired results here.
-    - [ ] Change the =--ai-mcp-profile= default in the play and benchmark
+      standard to assess match strength; record the paired results here. The
+      default was flipped ahead of this evaluation as a deliberate deviation;
+      revert to =standard= if the evaluation shows a strength difference.
+    - [X] Change the =--ai-mcp-profile= default in the play and benchmark
       CLIs and the tournament play settings to =compact=, keeping =standard=
       selectable for comparisons.
-    - [ ] Keep resume compatible: saved runs retain their recorded profile,
+    - [X] Keep resume compatible: saved runs retain their recorded profile,
       and older =standard= manifests keep playing with =standard=.
-    - [ ] Update the README, MCP integration guidance, and the tournament
+    - [X] Update the README, MCP integration guidance, and the tournament
       view/comparison surfaces to describe the new default.
-    - [ ] Cover the new default with ROM-independent tests and require
+    - [X] Cover the new default with ROM-independent tests and require
       =pre-commit run --all-files= to pass.
+
+    The play CLI, tournament =PlaySettings=, and the shared Pi host now
+    default to =compact=; the benchmark =--profile= already defaulted to
+    =compact=. =standard= remains selectable, and resume still restores each
+    saved run's recorded profile, including =standard= manifests. The
+    tournament status output and dashboard snapshot now show the recorded tool
+    profile. Flipping the default before the full-game evaluation is a
+    deliberate deviation from the original ordering: the paired benchmark
+    showed equivalent board outcomes with 80% smaller replies, and the resume
+    path keeps =standard= runs on =standard=, so the flip is reversible while
+    the evaluation completes.
 
 *** DONE Find what helps the AW2 model reason better
     Reuse the headless Bean Island benchmark with =openai/gpt-6-luna= at

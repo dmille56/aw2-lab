@@ -52,6 +52,7 @@ def test_comparison_reads_two_reports_and_preserves_missing_data(tmp_path):
         left, right = client.get("/tournament/snapshot", headers=HEADERS).json()["comparison"]
         assert left["name"] == "first" and right["name"] == "second"
         assert left["settings"]["thinking"] == "high"
+        assert left["settings"]["ai_mcp_profile"] == "compact"
         assert left["runtime"] == 90 and left["cost"]["usd"] == "0.025"
         assert left["games"][0]["winner"] == game.slot_2
         assert right["seed"] == "9223372036854775807"
@@ -172,6 +173,7 @@ def test_dashboard_refreshes_and_opens_an_attempt_replay(memory, tmp_path, monke
         assert report["games"][0]["map_id"] == "sabre_range"
         assert report["initial_elo"] == 1500
         assert report["thinking"] == "medium"
+        assert report["ai_mcp_profile"] == "compact"
         assert len(report["runtime"]["attempts"]) == 2
         assert len(report["elo_history"]) == 10
         assert report["elo_history"][0] == {

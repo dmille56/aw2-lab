@@ -97,7 +97,7 @@ def prepare_pi(
     model: str | None,
     prompt: str,
     thinking: str | None = None,
-    mcp_profile: BriefFormat = "standard",
+    mcp_profile: BriefFormat = "compact",
     sandboxed: bool = False,
 ) -> tuple[list[str], dict[str, str]]:
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)

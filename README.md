@@ -66,8 +66,10 @@ short checks; `--ai-turn-timeout` bounds each host invocation. A failed host or
 an unfinished turn stops the helper with the private log path instead of silently
 repeating actions or model calls.
 
-Add `--ai-mcp-profile compact` to try a smaller set of model-facing MCP tools
-and shorter turn replies. The default profile is `standard`.
+AI seats use the `compact` MCP profile by default: a smaller set of
+model-facing MCP tools and shorter turn replies. Pass
+`--ai-mcp-profile standard` to compare against the full tool set. Resumed runs
+keep the profile recorded in their metadata.
 
 Add `--sandbox-pi` to isolate AI seats with Bubblewrap on Linux. The sandboxed
 launcher needs Nix Python, a Nix-installed Pi executable, and an explicit

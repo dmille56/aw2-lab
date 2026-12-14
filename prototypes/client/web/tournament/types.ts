@@ -59,6 +59,7 @@ export interface TournamentSnapshot {
   podium: Partial<Record<"first" | "second" | "third", string>>;
   initial_elo: number;
   thinking: string | null;
+  ai_mcp_profile: string;
   elo_history: EloUpdate[];
   runtime: TournamentRuntime;
   games: Game[];

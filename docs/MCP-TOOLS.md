@@ -72,7 +72,12 @@ the tiles sharing a facility type and an identical menu of `[unit_type, cost]`
 rows. Absent values are omitted. An absent `reachable_tiles` means movement
 data is unavailable. An empty array means there are no destinations. Action
 replies keep the command ID, status, resulting revision if known, and any
-error. Actions still use their usual typed arguments, including `{x, y}` path
+error. The `aw2-lab play` and tournament AI seats use the compact profile by
+default: their launcher exposes only the gameplay-facing tools
+(`get_turn_brief`, `play_action`, `wait_for_command`, `get_command`,
+`get_state`, `get_observation`, `get_capabilities`, `get_screenshot`) and
+passes `format: "compact"`. `--ai-mcp-profile standard` keeps the full tool
+list and standard replies for comparisons. Actions still use their usual typed arguments, including `{x, y}` path
 steps.
 
 When a ready Infantry or Mech is already capturing a property,

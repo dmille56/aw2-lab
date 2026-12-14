@@ -368,6 +368,31 @@ def test_pi_hosts_keep_credentials_and_histories_separate(tmp_path, monkeypatch)
     assert commands[0] != commands[1]
 
 
+def test_ai_mcp_profile_defaults_to_compact_and_stays_selectable():
+    assert play.parser().parse_args(["ai-vs-ai"]).ai_mcp_profile == "compact"
+    standard = play.parser().parse_args(["ai-vs-ai", "--ai-mcp-profile", "standard"])
+    assert standard.ai_mcp_profile == "standard"
+    # Resuming starts unset so resume_settings can restore the recorded profile.
+    assert play.resume_parser().parse_args(["saved-run"]).ai_mcp_profile is None
+
+
+def test_prepare_pi_defaults_to_the_compact_profile(tmp_path):
+    command, _ = prepare_pi(
+        tmp_path / "default",
+        url="http://127.0.0.1:1234/mcp/",
+        token="player-token",
+        match_id=uuid4(),
+        slot=PlayerSlot.SLOT_1,
+        executable="pi",
+        model="test/model",
+        prompt="Play AW2",
+    )
+    tools = command[command.index("--tools") + 1].split(",")
+    assert tools == [f"mcp__aw2__{name}" for name in COMPACT_AI_TOOLS]
+    prompt = command[command.index("--system-prompt") + 1]
+    assert 'format: "compact"' in prompt
+
+
 def test_compact_ai_profile_limits_tools_and_explains_rows(tmp_path):
     command, _ = prepare_pi(
         tmp_path / "compact",

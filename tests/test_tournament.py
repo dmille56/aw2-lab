@@ -44,6 +44,11 @@ def score(game, outcome):
     game.result = tournament.GameResult(match_id=uuid4(), outcome=outcome)
 
 
+def test_play_settings_default_to_the_compact_profile():
+    assert tournament.PlaySettings().ai_mcp_profile == "compact"
+    assert tournament.PlaySettings(ai_mcp_profile="standard").ai_mcp_profile == "standard"
+
+
 @pytest.mark.parametrize("size, expected_games", [(4, 14), (8, 20), (16, 40)])
 def test_schedule_balances_groups_and_swaps_playoff_sides(size, expected_games):
     bracket = event(size)

@@ -107,7 +107,7 @@ class TournamentConfig(TournamentModel):
 
 class PlaySettings(TournamentModel):
     thinking: Thinking | None = None
-    ai_mcp_profile: BriefFormat = "standard"
+    ai_mcp_profile: BriefFormat = "compact"
     sandbox_pi: bool = False
     ai_turn_timeout: Annotated[float, Field(gt=0, lt=86400)] = 600
     ai_turn_attempts: Annotated[int, Field(ge=1)] = 3
@@ -537,6 +537,7 @@ def show_live_status(tournament: Tournament) -> None:
     count = sum(game.result is not None for game in tournament.games)
     lines = [f"Tournament {tournament.status} · {count}/{tournament.game_count} games"]
     lines.append(f"AI thinking level · {tournament.play_settings.thinking or 'Unavailable'}")
+    lines.append(f"AI tool profile · {tournament.play_settings.ai_mcp_profile}")
     if tournament.status == "running":
         now = datetime.now(UTC)
 
