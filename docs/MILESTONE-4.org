@@ -830,6 +830,26 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     path keeps =standard= runs on =standard=, so the flip is reversible while
     the evaluation completes.
 
+*** TODO Add property ownership and capture progress to the compact brief
+    Human request (2026-12-13): the compact brief exposes no ownership map,
+    and =capture_in_progress= only appears when a committed state payload is
+    passed, so compact seats cannot see who owns which properties or how far
+    each capture stands from finishing. Add a compact ownership view to
+    =CompactTurnBrief=, for example =[tile, owner_slot, terrain_class]= rows
+    per property with =owner_slot= 0 for neutral, plus per-property captured
+    points where known, and ensure =get_turn_brief= populates capture
+    progress in the compact profile without requiring the caller to fetch
+    state first. Keep absent values omitted per the compact-brief rules.
+    - [ ] Extend =CompactTurnBrief= and the =get_turn_brief= compact path in
+      =src/aw2_lab/turn_brief.py=; decide whether ownership rows replace or
+      accompany the owner data in =capture_opportunities=.
+    - [ ] Update the compact-brief section in =docs/MCP-TOOLS.md= and the
+      =aw2_lab/ai_host.py= prompt guidance describing the compact brief.
+    - [ ] Cover the new fields with ROM-independent tests in
+      =tests/test_mcp_tools.py=; keep compact replies smaller than standard
+      ones.
+    - [ ] Run =pre-commit run --all-files= and record the result here.
+
 *** DONE Find what helps the AW2 model reason better
     Reuse the headless Bean Island benchmark with =openai/gpt-6-luna= at
     =medium= for 20 model turns. Vary only the initial turn brief. Keep
