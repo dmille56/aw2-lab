@@ -2723,6 +2723,34 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
       readable the symbolic badge is at each scale and theme alongside the existing
       ammo badge.
 
+*** TODO Show the aw2-lab run directory in the client and terminal
+    Human request (2026-12-15): Show the private aw2-lab run directory in the
+    human client while a match is running and again in the post-match state
+    (e.g. a small unobtrusive line near the match header and in the post-match
+    summary), and print the run directory at the end of an =aw2-lab play= run
+    in the terminal, matching the startup =Private run directory:= line printed
+    by [[file:../src/aw2_lab/play.py][the play runner]].
+    Technical context: the run directory is =root= in play.py; besides
+    =views.json= and =match.json= it holds operator credentials: the
+    =operator= file, =*.token= files, and =watch.token=. The API currently
+    exposes no run-directory field, so the browser surface needs a shared v1
+    contract addition plus client schema/type regeneration per the client
+    README, and
+    the terminal surface needs a final print when the match reaches FINISHED
+    or the run ends. Scope guard: expose the path string only, never directory
+    contents or tokens, and only when the run was launched locally via
+    =aw2-lab play=.
+    - [ ] Add a run-directory field to the shared v1 contract and expose it
+      from the server if the browser surface is wanted, then regenerate the
+      client schemas, types, and validators.
+    - [ ] Show the run directory in the browser client while a match is
+      running and again in the post-match state.
+    - [ ] Print the run directory at the end of an =aw2-lab play= run in the
+      terminal.
+    - [ ] Add ROM-independent tests for the new field and display.
+    - [ ] Pass =pre-commit run --all-files= and review the result with the
+      user before closing.
+
 *** IN-PROGRESS Playtest and accept the redesign
     Depends on integrated feedback. Playtest selection, movement, attack,
     purchasing, unloading, cancellation, end turn, and error recovery against
@@ -2776,6 +2804,10 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     The matching low-fuel TODO above requests the same cue for fuel; it starts by
     measuring whether the cartridge actually renders a fuel marker before any
     badge is designed.
+    A further TODO requests showing the aw2-lab run directory in the client
+    while a match runs and after it ends, and in the terminal at the end of an
+    =aw2-lab play= run. It is not implemented yet; the contract change, client
+    and terminal display, and human review remain open.
     - [ ] Human rechecks the reported usability follow-ups and accepts the redesign.
 
     For every implementation item, add focused behavior checks, run relevant
