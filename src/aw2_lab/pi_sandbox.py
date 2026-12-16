@@ -193,6 +193,10 @@ def resolve_local_thinking(models: Iterable[str], thinking: Thinking | None) -> 
     Rosters may carry any Pi model string, so the local-seat check reads the
     provider prefix leniently; sandbox-only provider validation stays in
     sandbox_model and PiSandbox.load.
+
+    TODO: track per-seat thinking levels (MILESTONE-5.org) so a mixed
+    hosted/local run can keep hosted seats at the launcher default instead of
+    downgrading every seat to off.
     """
     has_local = any((model or "").partition("/")[0] == "local" for model in models)
     if thinking is None:

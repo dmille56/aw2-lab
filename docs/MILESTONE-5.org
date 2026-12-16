@@ -246,6 +246,16 @@ after the accepted scope was complete and is recorded in the
      by an actual Pi request. Treat that end-to-end path as unverified until
      such a probe exists.
 
+** TODO Support per-seat AI thinking levels
+   =--thinking= is a single run-level value applied to every seat, so an unset
+   level downgrades a mixed hosted/local run to =off= even though the hosted
+   seats could keep the launcher =medium= default. Record the effective
+   thinking level per seat so each seat keeps its natural default. This
+   changes the match and benchmark record shape that the local-models review
+   above rejected; update =resolve_local_thinking= in
+   [[file:../src/aw2_lab/pi_sandbox.py]], resume validation, tournament
+   display, and [[file:PI-SANDBOX.md::*Local models][the Pi sandbox policy]].
+
 ** DONE Support provisioning save-dependent Versus maps safely
    Use the explicit isolated-save workflow in [[file:COLD-BOOT-RESEARCH.md::*Provision a save copy for a locked Versus map][the cold-boot guide]]. The recorder keeps the writable copy and requested-map verification reports progress/failure without changing the source save. A late write at map confirmation can load the requested map; automate and validate this safely before treating provisioning as complete.
    - Closed (2026-12-11): every checklist item below is verified with recorded
