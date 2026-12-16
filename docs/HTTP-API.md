@@ -216,6 +216,13 @@ for a trusted operator process; clients that only play do not receive its token.
 
 State reads return the last committed observation even while a command is
 executing; `settled` is then false. Before Start, observation is null.
+State responses also carry an optional `run_directory` string. It is set only
+when the server was launched locally via `aw2-lab play` and names that run's
+private directory; every other launch leaves it null. The path is exposed for
+local display only; directory contents and credentials stay private. The same
+field appears in the `snapshot` and `match.updated` event payloads, so SSE
+consumers replace local state with the same value state reads return; MCP tool
+and resource reads omit it.
 The observation's `game_state.versus_result` lists configured slots in order at a
 managed Versus result boundary. Each entry has a `slot` such as `slot_1` and
 an `outcome` of `win`, `loss`, `draw`, or `unknown`. Both read endpoints

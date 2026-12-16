@@ -50,6 +50,7 @@ from aw2_lab.emulator import EmulatorMode, EmulatorSettings
 from aw2_lab.local_launch import LocalLaunch
 from aw2_lab.map_catalog import MAPS_BY_ID
 from aw2_lab.match_contract import CO_ID_VALUES, CommandStatus, MatchLifecycle, PlayerSlot
+from aw2_lab.match_controller import MatchController
 from aw2_lab.match_events import EventSubscription, MatchEvent, MatchUpdatedEvent, SnapshotEvent
 from aw2_lab.pi_sandbox import LocalServer, PiSandbox, resolve_local_thinking, sandbox_relay
 from aw2_lab.play_resume import (
@@ -696,6 +697,8 @@ def stop_on_signals(stop: asyncio.Event) -> Iterator[None]:
 async def wait_for_result(
     subscription: EventSubscription,
     on_match_event: Callable[[MatchEvent], None] | None,
+    *,
+    tolerate_recovery: bool = False,
 ) -> StateResponse:
     try:
         while True:
@@ -708,11 +711,42 @@ async def wait_for_result(
             if state.summary.lifecycle is MatchLifecycle.FINISHED:
                 return state
             if state.summary.lifecycle in {MatchLifecycle.RECOVERY_REQUIRED, MatchLifecycle.CLOSED}:
+                if (
+                    tolerate_recovery
+                    and state.summary.lifecycle is MatchLifecycle.RECOVERY_REQUIRED
+                ):
+                    # The operator may still restore and finish in this process.
+                    continue
                 raise PlayError(f"Match became {state.summary.lifecycle.value} without a result")
     except StopAsyncIteration:
         raise PlayError("Match event stream ended without a result") from None
     finally:
         subscription.close()
+
+
+def _display_run_directory(root: Path) -> str:
+    # Undecodable path bytes surface as surrogates, which JSON cannot
+    # serialize; escape them for display while filesystem operations keep
+    # using the original Path.
+    return str(root).encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
+
+
+async def announce_match_finished(
+    controller: MatchController, match_id: UUID, root: Path, announced: asyncio.Event
+) -> None:
+    """Announce the private directory when a standalone run's match finishes.
+
+    Standalone play keeps serving the post-match page after FINISHED, so the
+    closing announcement cannot wait for process exit. Interrupted runs leave
+    the flag unset and keep the exit-time fallback.
+    """
+    subscription = await controller.subscribe_events(match_id)
+    try:
+        await wait_for_result(subscription, None, tolerate_recovery=True)
+    except PlayError:
+        return
+    announced.set()
+    print(f"Private run directory: {_display_run_directory(root)}", flush=True)
 
 
 async def run(
@@ -725,6 +759,7 @@ async def run(
     on_ai_cost: Callable[[PlayerSlot, InferenceCost], None] | None = None,
     on_ai_timing: Callable[[PlayerSlot, TurnMetrics], None] | None = None,
     on_match_event: Callable[[MatchEvent], None] | None = None,
+    expose_run_directory: bool = False,
 ) -> None:
     if stop is None:
         stop = asyncio.Event()
@@ -738,6 +773,7 @@ async def run(
                 on_ai_cost=on_ai_cost,
                 on_ai_timing=on_ai_timing,
                 on_match_event=on_match_event,
+                expose_run_directory=expose_run_directory,
             )
         return
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -805,21 +841,30 @@ async def run(
                     "Run directory already exists; choose a new directory to preserve existing games"
                 ) from None
             stack.enter_context(lock_play_run(root))
-        await _serve_run(
-            args,
-            root,
-            config,
-            resumed,
-            models,
-            executable,
-            stop,
-            sandbox=sandbox,
-            on_ready=on_ready,
-            on_result=on_result,
-            on_ai_cost=on_ai_cost,
-            on_ai_timing=on_ai_timing,
-            on_match_event=on_match_event,
-        )
+        announced = asyncio.Event()
+        try:
+            await _serve_run(
+                args,
+                root,
+                config,
+                resumed,
+                models,
+                executable,
+                stop,
+                sandbox=sandbox,
+                on_ready=on_ready,
+                on_result=on_result,
+                on_ai_cost=on_ai_cost,
+                on_ai_timing=on_ai_timing,
+                on_match_event=on_match_event,
+                run_directory=_display_run_directory(root) if expose_run_directory else None,
+                announced=announced,
+            )
+        finally:
+            # The run directory stays private, but its location is safe to repeat
+            # so checkpoints and credentials can be found after the run ends.
+            if not announced.is_set():
+                print(f"Private run directory: {_display_run_directory(root)}", flush=True)
 
 
 def resume_settings(args: argparse.Namespace, run: SavedPlayRun) -> argparse.Namespace:
@@ -893,6 +938,8 @@ async def _serve_run(
     on_ai_cost: Callable[[PlayerSlot, InferenceCost], None] | None,
     on_ai_timing: Callable[[PlayerSlot, TurnMetrics], None] | None,
     on_match_event: Callable[[MatchEvent], None] | None,
+    run_directory: str | None = None,
+    announced: asyncio.Event | None = None,
 ) -> None:
     host_settings = HostSettings(
         human_slot=args.human_slot,
@@ -928,6 +975,7 @@ async def _serve_run(
             storage_root=root / "storage",
             operator_secret_file=root / "operator",
             api_base_url=base_url,
+            run_directory=run_directory,
         )
         configure_client(
             app, assets=args.client_dist.expanduser().resolve(), sprite_pack=args.sprite_pack
@@ -1027,6 +1075,16 @@ async def _serve_run(
                 subscription = await app.state.match_controller.subscribe_events(match_id)
                 result_task = asyncio.create_task(wait_for_result(subscription, on_match_event))
                 tasks.append(result_task)
+            elif announced is not None:
+                # Standalone runs keep serving after FINISHED; announce the
+                # directory at the match boundary instead of process exit.
+                tasks.append(
+                    asyncio.create_task(
+                        announce_match_finished(
+                            app.state.match_controller, match_id, root, announced
+                        )
+                    )
+                )
             for slot, model in models.items():
                 assert executable
                 task = asyncio.create_task(
@@ -1110,7 +1168,8 @@ def main(argv: list[str] | None = None) -> None:
     args = cli.parse_args(options[1:] if resuming else options)
     old_mask = os.umask(0o077)
     try:
-        asyncio.run(run(args))
+        # Only the play command itself may name its private run directory.
+        asyncio.run(run(args, expose_run_directory=True))
     except KeyboardInterrupt:
         pass
     except (PlayError, SDKError, OSError, ValueError, AuthorizationError, CheckpointError) as error:

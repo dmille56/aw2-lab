@@ -10777,6 +10777,18 @@
               }
             ]
           },
+          "run_directory": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Run Directory"
+          },
           "settled": {
             "title": "Settled",
             "type": "boolean"

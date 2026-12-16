@@ -1483,3 +1483,43 @@ async def test_operator_debug_tools_opt_in_bounds_and_restore(memory, tmp_path, 
             assert bridge.resets >= 2
     finally:
         await runtime.controller.stop()
+
+
+@run_async_test
+async def test_mcp_state_reads_omit_the_local_run_directory(memory, tmp_path, monkeypatch):
+    import test_http_api
+    import test_http_gameplay_checkpoints
+
+    plain = test_http_gameplay_checkpoints.application
+
+    def with_run_directory(*args, **kwargs):
+        return plain(*args, **kwargs, run_directory=str(tmp_path / "run"))
+
+    monkeypatch.setattr(test_http_gameplay_checkpoints, "application", with_run_directory)
+    app, runtime, _, match_id, _, _bridge = await setup(memory, tmp_path, monkeypatch)
+    try:
+        async with mounted(app, monkeypatch) as (call, _, http):
+            # The HTTP state surface still names the local run directory.
+            response = await http.get(
+                f"/v1/matches/{match_id}/state", headers=test_http_api.headers("q")
+            )
+            assert response.json()["run_directory"] == str(tmp_path / "run")
+            state = payload(await call("get_state", {"match_id": str(match_id)}))
+            assert state["run_directory"] is None
+            resource = await call("_resource_read", {"uri": f"aw2://v1/matches/{match_id}/state"})
+            assert json.loads(resource["contents"][0]["text"])["run_directory"] is None
+            # Turn waits embed the same state and must redact it identically.
+            waited = payload(
+                await call(
+                    "wait_for_turn",
+                    {
+                        "match_id": str(match_id),
+                        "player_slot": "slot_1",
+                        "after_revision": 0,
+                        "timeout_seconds": 1,
+                    },
+                )
+            )
+            assert waited["state"]["run_directory"] is None
+    finally:
+        await runtime.controller.stop()

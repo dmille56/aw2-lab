@@ -241,6 +241,8 @@ class StateResponse(ContractModel):
     summary: MatchSummary
     settled: bool
     observation: MatchObservation | None
+    # Private `aw2-lab play` run directory; set only for locally launched runs.
+    run_directory: str | None = None
 
     @model_validator(mode="after")
     def validate_coherence(self) -> StateResponse:

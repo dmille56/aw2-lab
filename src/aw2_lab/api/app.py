@@ -58,6 +58,7 @@ def create_app(
     operator_secret_file: Path | None = None,
     debug_enabled: bool = False,
     api_base_url: str = "http://127.0.0.1:43127",
+    run_directory: str | None = None,
 ) -> FastAPI:
     """Create the API application and configure its emulator process."""
     emulator_launcher = launcher or EmulatorLauncher(settings, isolate_saves=True)
@@ -160,11 +161,13 @@ def create_app(
             checkpoint_store=checkpoint_store,
             checkpoint_provider=lambda: application.state.match_checkpoint_service,
             checkpoint_identity_provider=checkpoint_identity,
+            run_directory=run_directory,
         )
         if controller.authorization is not None
         else None
     )
     application.state.storage_root = durable_root
+    application.state.run_directory = run_directory
     application.state.checkpoint_store = checkpoint_store
     application.state.rom_profile = rom_profile
 

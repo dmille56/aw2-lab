@@ -238,6 +238,11 @@ textarea:focus-visible,
   color: var(--muted);
 }
 
+/* Long private run paths wrap inside the card instead of widening the page. */
+.run-directory {
+  overflow-wrap: anywhere;
+}
+
 .file-label input {
   max-width: 200px;
   font-size: 12px;

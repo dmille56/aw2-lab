@@ -228,7 +228,10 @@ def register_tools(server: FastMCP, adapter: MCPAdapterRuntime | None) -> None:
         """Read settled/readiness state and explicit unknown fields without advancing frames."""
         match_id = resolve_match_id(match_id)
         async with client(Permission.READ, match_id) as sdk:
-            return await sdk.state(match_id)
+            state = await sdk.state(match_id)
+            # The private run directory is for local display only; MCP readers
+            # and hosted models never receive host paths.
+            return state.model_copy(update={"run_directory": None})
 
     @server.tool()
     async def get_observation(
@@ -774,7 +777,8 @@ def register_tools(server: FastMCP, adapter: MCPAdapterRuntime | None) -> None:
         identifier = UUID(match_id)
         async with client(Permission.READ, identifier) as sdk:
             state = await sdk.state(identifier)
-            return state.model_dump_json()
+            # Local display paths stay out of MCP resource reads like the tools.
+            return state.model_copy(update={"run_directory": None}).model_dump_json()
 
     @server.resource(
         "aw2://v1/matches/{match_id}/commands/{command_id}", mime_type="application/json"

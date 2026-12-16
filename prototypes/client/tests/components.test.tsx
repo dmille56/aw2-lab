@@ -18,6 +18,7 @@ import { PlayerHud } from "../web/PlayerHud";
 import { App } from "../web/App";
 import { MatchControls } from "../web/MatchControls";
 import { CommandFeedback } from "../web/CommandFeedback";
+import { PostMatchSummary } from "../web/PostMatchSummary";
 import { validateCapabilitiesResponse } from "../web/capabilities";
 import { useGameplay } from "../web/gameplay";
 import { MatchSession, type ViewState } from "../web/session";
@@ -537,6 +538,46 @@ describe("React viewer", () => {
     expect(
       screen.getByRole("button", { name: "Load matching screenshot" }),
     ).toBeDisabled();
+  });
+
+  it("shows the private run directory near the match header when reported", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(JSON.stringify({ status: "ok", emulator: "synthetic" })),
+        ),
+    );
+    const runDirectory = "/home/player/.local/state/aw2-lab/play/2026";
+    const withRunDirectory = { ...fixture, run_directory: runDirectory };
+    render(<App />);
+    expect(screen.queryByLabelText("Private run directory")).toBeNull();
+    const file = new File([JSON.stringify(withRunDirectory)], "state.json", {
+      type: "application/json",
+    });
+    Object.defineProperty(file, "text", {
+      value: () => Promise.resolve(JSON.stringify(withRunDirectory)),
+    });
+    await userEvent.upload(screen.getByLabelText("Open snapshot"), file);
+    await waitFor(() =>
+      expect(screen.getByText("Snapshot · read only")).toBeVisible(),
+    );
+    expect(screen.getByLabelText("Private run directory")).toHaveTextContent(
+      `Run directory: ${runDirectory}`,
+    );
+  });
+
+  it("shows the run directory in the post-match summary only when reported", () => {
+    const { rerender } = render(
+      <PostMatchSummary snapshot={snapshot} yourSlot={1} />,
+    );
+    expect(screen.queryByText("Run directory")).toBeNull();
+    const finished = structuredClone(snapshot);
+    finished.run_directory = "/tmp/aw2-run";
+    rerender(<PostMatchSummary snapshot={finished} yourSlot={1} />);
+    expect(screen.getByText("Run directory")).toBeVisible();
+    expect(screen.getByText("/tmp/aw2-run")).toBeVisible();
   });
 
   it("shows ongoing capture on the board and in the property inspector", async () => {

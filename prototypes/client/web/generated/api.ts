@@ -8712,6 +8712,11 @@ export interface components {
              */
             contract_version: 1;
             observation: components["schemas"]["MatchObservation"] | null;
+            /**
+             * Run Directory
+             * @default null
+             */
+            run_directory: string | null;
             /** Settled */
             settled: boolean;
             summary: components["schemas"]["MatchSummary"];

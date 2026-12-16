@@ -194,3 +194,26 @@ async def test_heartbeats_do_not_advance_cursor_and_shutdown_closes_idle_stream(
         assert not any(service.authorization._changed.values())
     finally:
         await service.controller.stop()
+
+
+@run_async_test
+async def test_http_sse_event_state_names_the_local_run_directory(tmp_path, monkeypatch):
+    auth = AuthorizationService(tmp_path / "auth.json", token("o"))
+    controller = MatchController(authorization=auth)
+    await controller.start()
+    service = AuthorizedMatchService(controller)
+    operator = service.authenticate(token("o"))
+    match = await service.create(operator, CreateMatchRequest(request_id=uuid4()))
+    run_dir = tmp_path / "run"
+    app = application(controller, tmp_path, monkeypatch, run_directory=str(run_dir))
+    try:
+        async with stream(app, f"/v1/matches/{match.match_id}/events", authorization="o") as (
+            started,
+            output,
+        ):
+            assert started["status"] == 200
+            first = await event(output)
+            assert first["event"] == "snapshot"
+            assert first["payload"]["run_directory"] == str(run_dir)
+    finally:
+        await controller.stop()

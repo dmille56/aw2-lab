@@ -2740,14 +2740,14 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     or the run ends. Scope guard: expose the path string only, never directory
     contents or tokens, and only when the run was launched locally via
     =aw2-lab play=.
-    - [ ] Add a run-directory field to the shared v1 contract and expose it
+    - [X] Add a run-directory field to the shared v1 contract and expose it
       from the server if the browser surface is wanted, then regenerate the
       client schemas, types, and validators.
-    - [ ] Show the run directory in the browser client while a match is
+    - [X] Show the run directory in the browser client while a match is
       running and again in the post-match state.
-    - [ ] Print the run directory at the end of an =aw2-lab play= run in the
+    - [X] Print the run directory at the end of an =aw2-lab play= run in the
       terminal.
-    - [ ] Add ROM-independent tests for the new field and display.
+    - [X] Add ROM-independent tests for the new field and display.
     - [ ] Pass =pre-commit run --all-files= and review the result with the
       user before closing.
 

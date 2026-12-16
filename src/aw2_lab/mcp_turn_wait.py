@@ -29,6 +29,12 @@ class TurnWaitResult(ContractModel):
     state: StateResponse
 
 
+def _redact_run_directory(state: StateResponse) -> StateResponse:
+    # The private run directory is for local display only; MCP waiters and
+    # hosted models never receive host paths.
+    return state.model_copy(update={"run_directory": None})
+
+
 def turn_reason(state: StateResponse, slot: PlayerSlot, after_revision: int) -> TurnReason | None:
     lifecycle = state.summary.lifecycle
     if lifecycle is MatchLifecycle.FINISHED:
@@ -89,7 +95,11 @@ async def wait_for_turn(
                         caller.check(Permission.READ, match_id)
                         reason = turn_reason(state, player_slot, after_revision)
                         if reason is not None:
-                            return TurnWaitResult(timed_out=False, reason=reason, state=state)
+                            return TurnWaitResult(
+                                timed_out=False,
+                                reason=reason,
+                                state=_redact_run_directory(state),
+                            )
                         while True:
                             try:
                                 event = (await source.next(timeout=timeout_seconds)).event
@@ -105,7 +115,9 @@ async def wait_for_turn(
                 caller.check(Permission.READ, match_id)
                 reason = turn_reason(state, player_slot, after_revision)
                 return TurnWaitResult(
-                    timed_out=reason is None, reason=reason or "timed_out", state=state
+                    timed_out=reason is None,
+                    reason=reason or "timed_out",
+                    state=_redact_run_directory(state),
                 )
     finally:
         if source is not None:

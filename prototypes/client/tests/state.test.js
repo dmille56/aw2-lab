@@ -14,6 +14,12 @@ describe("versioned snapshot boundary", () => {
       state.observation.game_state.battle.value.players[0].power_meter.value,
     ).toBe(0);
   });
+  it("normalizes a snapshot that omits the run directory field", () => {
+    const state = fixture();
+    expect("run_directory" in state).toBe(false);
+    expect(validateState(state)).toBe(state);
+    expect(state.run_directory).toBe(null);
+  });
   it.each([
     ["contract version", (s) => (s.contract_version = 99)],
     ["observation schema", (s) => (s.observation.schema_version = 99)],

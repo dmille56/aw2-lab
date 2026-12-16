@@ -27,13 +27,14 @@ def headers(letter="o"):
     return {"Authorization": f"Bearer {letter * 43}"}
 
 
-def application(controller, tmp_path, monkeypatch):
+def application(controller, tmp_path, monkeypatch, run_directory=None):
     monkeypatch.setattr(app_module, "select_rom_profile", lambda _: AW2_US_REVISION_0)
     return app_module.create_app(
         settings=EmulatorSettings(rom_path=tmp_path / "rom.gba"),
         launcher=FakeLauncher(),
         match_controller=controller,
         storage_root=tmp_path / "application",
+        run_directory=run_directory,
     )
 
 
@@ -405,6 +406,28 @@ async def test_http_start_queues_the_shared_runtime(memory, tmp_path, monkeypatc
             assert runtime.store.current().command_result == result
             state = await client.get(f"/v1/matches/{match_id}/state", headers=headers("q"))
             assert state.json()["summary"]["revision"] == 1 and state.json()["settled"]
+    finally:
+        await public.controller.stop()
+
+
+@run_async_test
+async def test_state_reports_the_local_run_directory_only_when_configured(
+    memory, tmp_path, monkeypatch
+):
+    public, match_id, _, _player, _, _ = await prepare(memory, tmp_path)
+    run_dir = tmp_path / "play-run"
+    base = f"/v1/matches/{match_id}/state"
+    try:
+        app = application(public.controller, tmp_path, monkeypatch, run_directory=str(run_dir))
+        async with client_for(app) as client:
+            state = await client.get(base, headers=headers("q"))
+            assert state.status_code == 200, state.text
+            assert state.json()["run_directory"] == str(run_dir)
+        # Servers not launched by the local play runner never name a run directory.
+        plain = application(public.controller, tmp_path, monkeypatch)
+        async with client_for(plain) as client:
+            state = await client.get(base, headers=headers("q"))
+            assert state.json()["run_directory"] is None
     finally:
         await public.controller.stop()
 

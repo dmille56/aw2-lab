@@ -31,6 +31,9 @@ export function validateState(value: unknown): StateResponse {
     );
   // The generated validator checks the full shared schema before this narrowing.
   const state = value as StateResponse;
+  // Snapshots from before the run-directory field may omit it; the generated
+  // type assumes the field is present, so normalize missing values to null.
+  state.run_directory ??= null;
   if (
     !MATCH_ID.test(state.summary.match_id) ||
     !Number.isSafeInteger(state.summary.revision) ||

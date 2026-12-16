@@ -44,7 +44,7 @@ from aw2_lab.match_contract import (
     PlayerSlot,
 )
 from aw2_lab.match_controller import BoundaryScreenshot, MatchController
-from aw2_lab.match_events import EventMessage, EventSubscription
+from aw2_lab.match_events import EventMessage, EventSubscription, MatchUpdatedEvent, SnapshotEvent
 from aw2_lab.match_observation import MatchObservation
 
 
@@ -57,11 +57,13 @@ class AuthorizedEventSubscription:
         authorization: AuthorizationService,
         principal: Principal,
         match_id: UUID,
+        run_directory: str | None = None,
     ) -> None:
         self._subscription = subscription
         self._authorization = authorization
         self._principal = principal
         self._match_id = match_id
+        self._run_directory = run_directory
         self._unwatch = authorization.watch(principal, subscription.close)
 
     async def next(self, *, timeout: float = 15) -> EventMessage:
@@ -73,7 +75,17 @@ class AuthorizedEventSubscription:
             self._authorization.authorize(self._principal, Permission.READ, self._match_id)
             raise
         self._authorization.authorize(self._principal, Permission.READ, self._match_id)
-        return result
+        return self._with_run_directory(result)
+
+    def _with_run_directory(self, message: EventMessage) -> EventMessage:
+        """Keep event state payloads consistent with authorized state reads."""
+        event = message.event
+        if self._run_directory is None or not isinstance(event, (SnapshotEvent, MatchUpdatedEvent)):
+            return message
+        if event.payload.run_directory == self._run_directory:
+            return message
+        payload = event.payload.model_copy(update={"run_directory": self._run_directory})
+        return EventMessage.encode(event.model_copy(update={"payload": payload}))
 
     def close(self) -> None:
         self._unwatch()
@@ -88,10 +100,12 @@ class AuthorizedMatchService:
         checkpoint_store: CheckpointStore | None = None,
         checkpoint_provider: Callable[[], MatchCheckpointService | None] | None = None,
         checkpoint_identity_provider: Callable[[], CheckpointRuntime | None] | None = None,
+        run_directory: str | None = None,
     ) -> None:
         if controller.authorization is None:
             raise ValueError("Authorized match service requires an authorization ledger")
         self.controller = controller
+        self.run_directory = run_directory
         self.authorization: AuthorizationService = controller.authorization
         self._store = checkpoint_store
         self._checkpoint_provider = checkpoint_provider
@@ -278,6 +292,7 @@ class AuthorizedMatchService:
             summary=summary_from_controller(result.summary),
             settled=result.settled,
             observation=result.observation,
+            run_directory=self.run_directory,
         )
 
     async def observation(self, principal: Principal, match_id: UUID) -> MatchObservation:
@@ -294,7 +309,7 @@ class AuthorizedMatchService:
         try:
             # watch() revalidates access after the await while registering the wakeup.
             return AuthorizedEventSubscription(
-                subscription, self.authorization, principal, match_id
+                subscription, self.authorization, principal, match_id, self.run_directory
             )
         except BaseException:
             subscription.close()

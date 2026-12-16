@@ -42,6 +42,12 @@ export function PostMatchSummary({
           <dt>Final day</dt>
           <dd>{finalDay && finalDay > 0 ? finalDay : "Unavailable"}</dd>
         </div>
+        {snapshot.run_directory && (
+          <div>
+            <dt>Run directory</dt>
+            <dd className="run-directory">{snapshot.run_directory}</dd>
+          </div>
+        )}
       </dl>
       <table aria-label="Player results">
         <thead>

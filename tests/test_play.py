@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import sys
 from collections import namedtuple
 from pathlib import Path
@@ -11,11 +12,14 @@ from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
+from test_api_contract import summary
 
 from aw2_lab import play
 from aw2_lab.ai_host import COMPACT_AI_TOOLS, prepare_pi
 from aw2_lab.ai_turn_log import color_ai_log_prefix, follow_ai_log, render_pi_event, time_ai_turn
-from aw2_lab.match_contract import CO_ID_VALUES, CommandStatus, PlayerSlot
+from aw2_lab.api_contract import StateResponse, summary_from_controller
+from aw2_lab.match_contract import CO_ID_VALUES, CommandStatus, MatchLifecycle, PlayerSlot
+from aw2_lab.match_events import EventMessage, MatchUpdatedEvent
 
 # Value-equal stand-in for BattleState so the launcher can tell a committed
 # change from a rolled-back or absent one.
@@ -588,6 +592,150 @@ async def test_sandboxed_local_seat_defaults_thinking_off_and_rejects_explicit_l
 
 
 @pytest.mark.anyio
+async def test_run_announces_the_private_run_directory_at_the_end(tmp_path, monkeypatch, capsys):
+    rom, assets = tmp_path / "rom.gba", tmp_path / "assets"
+    rom.touch()
+    assets.mkdir()
+    (assets / "index.html").write_text('<meta name="aw2-local-launch" content="1">')
+    args = play.parser().parse_args(
+        [
+            "pvp",
+            "--rom",
+            str(rom),
+            "--client-dist",
+            str(assets),
+            "--run-dir",
+            str(tmp_path / "run"),
+        ]
+    )
+    serve = AsyncMock()
+    monkeypatch.setattr(play, "_serve_run", serve)
+    # Programmatic runs such as tournaments keep the path private but still
+    # announce the directory at the end.
+    await play.run(args, stop=asyncio.Event())
+    assert serve.await_args.kwargs["run_directory"] is None
+    assert f"Private run directory: {tmp_path / 'run'}" in capsys.readouterr().out
+
+    # The play command opts in and names the directory for the served match.
+    exposed = play.parser().parse_args(
+        [
+            "pvp",
+            "--rom",
+            str(rom),
+            "--client-dist",
+            str(assets),
+            "--run-dir",
+            str(tmp_path / "exposed"),
+        ]
+    )
+    await play.run(exposed, stop=asyncio.Event(), expose_run_directory=True)
+    assert serve.await_args.kwargs["run_directory"] == str(tmp_path / "exposed")
+    assert f"Private run directory: {tmp_path / 'exposed'}" in capsys.readouterr().out
+
+    # The closing announcement also appears when the run fails after launch.
+    failure_args = play.parser().parse_args(
+        [
+            "pvp",
+            "--rom",
+            str(rom),
+            "--client-dist",
+            str(assets),
+            "--run-dir",
+            str(tmp_path / "failed"),
+        ]
+    )
+    monkeypatch.setattr(play, "_serve_run", AsyncMock(side_effect=play.PlayError("server stopped")))
+    with pytest.raises(play.PlayError, match="server stopped"):
+        await play.run(failure_args, stop=asyncio.Event())
+    assert f"Private run directory: {tmp_path / 'failed'}" in capsys.readouterr().out
+
+
+@pytest.mark.anyio
+async def test_announce_match_finished_reports_at_the_finished_boundary(
+    tmp_path, monkeypatch, capsys
+):
+    root = tmp_path / "run"
+    match_id = uuid4()
+
+    class Subscription:
+        def close(self):
+            pass
+
+    class Controller:
+        async def subscribe_events(self, _match_id):
+            return Subscription()
+
+    announced = asyncio.Event()
+
+    async def finished(_subscription, _on_match_event, *, tolerate_recovery=False):
+        assert tolerate_recovery
+
+    monkeypatch.setattr(play, "wait_for_result", finished)
+    await play.announce_match_finished(Controller(), match_id, root, announced)
+    assert announced.is_set()
+    assert f"Private run directory: {root}" in capsys.readouterr().out
+
+    # An interrupted run stays silent and keeps the exit-time fallback.
+    interrupted_run = asyncio.Event()
+
+    async def interrupted(_subscription, _on_match_event, *, tolerate_recovery=False):
+        raise play.PlayError("Match event stream ended without a result")
+
+    monkeypatch.setattr(play, "wait_for_result", interrupted)
+    await play.announce_match_finished(Controller(), match_id, root, interrupted_run)
+    assert not interrupted_run.is_set()
+    assert f"Private run directory: {root}" not in capsys.readouterr().out
+
+
+@pytest.mark.anyio
+async def test_wait_for_result_keeps_watching_through_recovery():
+    match_id = uuid4()
+
+    def state(lifecycle):
+        base = summary_from_controller(
+            summary().model_copy(update={"match_id": match_id, "lifecycle": lifecycle})
+        )
+        return StateResponse(summary=base, settled=True, observation=None)
+
+    def message(lifecycle, event_id):
+        return EventMessage(
+            MatchUpdatedEvent(match_id=match_id, event_id=event_id, payload=state(lifecycle)),
+            b"",
+        )
+
+    class ScriptedSubscription:
+        def __init__(self, events):
+            self._events = list(events)
+            self.closed = False
+
+        async def next(self):
+            if not self._events:
+                raise StopAsyncIteration
+            return self._events.pop(0)
+
+        def close(self):
+            self.closed = True
+
+    # A recovered match can still finish in this process; keep watching.
+    subscription = ScriptedSubscription(
+        [
+            message(MatchLifecycle.RECOVERY_REQUIRED, "1"),
+            message(MatchLifecycle.PLAYABLE, "2"),
+            message(MatchLifecycle.FINISHED, "3"),
+        ]
+    )
+    result = await play.wait_for_result(subscription, None, tolerate_recovery=True)
+    assert result.summary.lifecycle is MatchLifecycle.FINISHED
+    assert subscription.closed
+
+    # The default wait still ends at the recovery boundary.
+    subscription = ScriptedSubscription([message(MatchLifecycle.RECOVERY_REQUIRED, "1")])
+    with pytest.raises(play.PlayError, match="recovery_required"):
+        await play.wait_for_result(subscription, None)
+    assert subscription.closed
+
+
+@pytest.mark.anyio
 async def test_stop_process_terminates_only_its_own_process(monkeypatch):
     calls = []
 
@@ -1052,3 +1200,11 @@ def test_client_handoff_version_is_required_and_parsed_as_html(tmp_path):
     index.unlink()
     with pytest.raises(play.PlayError, match="Client build missing"):
         play.validate_client_assets(tmp_path)
+
+
+def test_run_directory_display_escapes_undecodable_bytes():
+    # Undecodable path bytes decode to surrogates, which JSON cannot serialize.
+    root = Path(os.fsdecode(b"/tmp/aw2-run-\xff"))
+    display = play._display_run_directory(root)
+    assert display == "/tmp/aw2-run-\\xff"
+    assert json.dumps({"run_directory": display}) == '{"run_directory": "/tmp/aw2-run-\\\\xff"}'

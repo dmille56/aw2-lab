@@ -53,7 +53,9 @@ selecting the action, and requires `expected_revision`. A player can omit
 `match_id` to use the match assigned to their credential. The same default
 applies to `get_turn_brief`, `get_state`, `get_observation`, `get_screenshot`,
 `get_command`, and `wait_for_command`. Supplied match IDs still undergo the
-usual authorization checks. `play_action` also accepts an explicit `request_id`.
+usual authorization checks. The local run-directory field of match state stays
+local to the HTTP surface; MCP tool and state-resource reads always report it
+as null. `play_action` also accepts an explicit `request_id`.
 When omitted, it derives a stable ID from the player authorization, match,
 expected revision, and action.
 It submits through the same command queue, waits using the same

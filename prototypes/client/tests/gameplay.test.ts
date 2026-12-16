@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import { MatchSession, type ViewState } from "../web/session";
-import { validateState, type StateResponse } from "../web/state";
+import { validateState } from "../web/state";
 import { validateCapabilitiesResponse } from "../web/capabilities";
 import stateFixture from "./fixtures/state.json";
 import capabilityFixture from "./fixtures/capabilities.json";
@@ -369,7 +369,7 @@ it.each([
 ] as const)(
   "builds %s only for a Sub in the matching mode",
   (kind, submerged) => {
-    const state = structuredClone(stateFixture) as StateResponse;
+    const state = validateState(structuredClone(stateFixture));
     if (!state.observation) throw new Error("fixture has no observation");
     const battle = state.observation.game_state.battle;
     if (battle.status !== "available" || !battle.value)
@@ -417,7 +417,7 @@ it.each([
 );
 
 it("builds a silo launch only for an eligible unit on an unused silo", () => {
-  const state = structuredClone(stateFixture) as StateResponse;
+  const state = validateState(structuredClone(stateFixture));
   const observation = state.observation;
   if (!observation) throw new Error("fixture has no observation");
   const battle = observation.game_state.battle;
@@ -542,7 +542,7 @@ function transportView(carrierType: number, cargoCount: number): ViewState {
     verification: "synthetic",
     unavailable_reason: null,
   }));
-  const state = structuredClone(stateFixture) as StateResponse;
+  const state = validateState(structuredClone(stateFixture));
   if (!state.observation) throw new Error("fixture has no observation");
   const observation = state.observation;
   const battle = observation.game_state.battle;
