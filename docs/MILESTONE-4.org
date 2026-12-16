@@ -2751,6 +2751,27 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     - [ ] Pass =pre-commit run --all-files= and review the result with the
       user before closing.
 
+*** TODO Show the AI cost totals in the human client
+    Human request (2026-12-15): When AI players are taking seats, show their
+    estimated inference cost in the human client while a match is running and
+    again in the post-match summary: a running amount for each AI player and
+    the match-launch total across all AI slots.
+    Technical context: per-turn estimated USD costs are already accumulated
+    for the terminal in the =--ai-log= modes (see the "Report Pi inference
+    cost at the end of each AI turn" item above), but the human client has no
+    cost observation. Exposing the figures needs a path from the play runner's
+    cost accounting to the client, either through the shared v1 contract plus
+    client schema/type regeneration per the client README or another agreed
+    channel. Label partial or unavailable costs so they are distinguishable
+    from zero-cost turns, matching the terminal behavior.
+    - [ ] Expose the per-slot running AI costs and the match total to the
+      human client when AI seats are playing.
+    - [ ] Show each AI player's running cost and the match total in the human
+      client during play and in the post-match summary.
+    - [ ] Add ROM-independent tests for the cost totals and display.
+    - [ ] Pass =pre-commit run --all-files= and review the result with the
+      user before closing.
+
 *** IN-PROGRESS Playtest and accept the redesign
     Depends on integrated feedback. Playtest selection, movement, attack,
     purchasing, unloading, cancellation, end turn, and error recovery against
