@@ -520,14 +520,6 @@ export function App() {
                   ? snapshot.summary.configuration.map_id.replaceAll("_", " ")
                   : "Match overview"}
               </h2>
-              {snapshot?.run_directory && (
-                <p
-                  className="hint run-directory"
-                  aria-label="Private run directory"
-                >
-                  Run directory: {snapshot.run_directory}
-                </p>
-              )}
               {battle && (
                 <p className="turn-summary" aria-label="Current turn">
                   Day {battle.day} · {owner(battle.active_player_slot)}’s turn
@@ -571,6 +563,14 @@ export function App() {
                   {snapshot &&
                     `${replay ? "Saved match · read only" : view.connected ? "Live match" : "Snapshot · read only"} · Revision ${snapshot.summary.revision} · Frame ${obs?.game_state.frame ?? "unavailable"} · ${snapshot.summary.match_id}`}
                 </p>
+                {snapshot?.run_directory && (
+                  <p
+                    className="hint run-directory"
+                    aria-label="Private run directory"
+                  >
+                    Run directory: {snapshot.run_directory}
+                  </p>
+                )}
 
                 <Details
                   entries={[

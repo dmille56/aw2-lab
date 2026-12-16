@@ -540,7 +540,7 @@ describe("React viewer", () => {
     ).toBeDisabled();
   });
 
-  it("shows the private run directory near the match header when reported", async () => {
+  it("shows the private run directory under match details when reported", async () => {
     vi.stubGlobal(
       "fetch",
       vi
