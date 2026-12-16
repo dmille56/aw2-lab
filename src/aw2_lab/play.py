@@ -981,6 +981,13 @@ async def _serve_run(
             app, assets=args.client_dist.expanduser().resolve(), sprite_pack=args.sprite_pack
         )
         launch = LocalLaunch(app, base_url, operator, host_settings=host_settings)
+
+        def report_ai_cost(slot: PlayerSlot, cost: InferenceCost) -> None:
+            # Local clients poll the running estimates; embedded runs may also observe them.
+            launch.record_ai_cost(slot, cost)
+            if on_ai_cost is not None:
+                on_ai_cost(slot, cost)
+
         server = LocalServer(
             uvicorn.Config(app, log_level="warning", access_log=False, timeout_graceful_shutdown=5)
         )
@@ -1103,7 +1110,7 @@ async def _serve_run(
                         attempts=args.ai_turn_attempts,
                         log_mode=args.ai_log,
                         mcp_profile=args.ai_mcp_profile,
-                        on_ai_cost=on_ai_cost,
+                        on_ai_cost=report_ai_cost,
                         on_ai_timing=on_ai_timing,
                         host_root=host_root,
                         sandbox=sandbox,

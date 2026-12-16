@@ -7,6 +7,7 @@ import {
   type CSSProperties,
 } from "react";
 import { claimLocalLaunch } from "./launch_handoff";
+import { costLabel } from "./tournament/format";
 import {
   ReplayAIUsagePanel,
   ReplayControls,
@@ -481,6 +482,7 @@ export function App() {
               <PostMatchSummary
                 snapshot={snapshot}
                 yourSlot={view.connected ? yourSlot : null}
+                aiCosts={view.aiCosts}
               />
             )}
             <CommandFeedback
@@ -501,14 +503,21 @@ export function App() {
                 <ReplayAIUsagePanel
                   heading="AI match settings"
                   usage={{
-                    estimated_cost: null,
+                    estimated_cost: view.aiCosts
+                      ? costLabel(view.aiCosts.total)
+                      : null,
                     players: view.aiPlayers.map(
                       ({ slot, model, thinking }) => ({
                         slot,
                         models: [model],
                         thinking,
                         configured_model: true,
-                        estimated_cost: null,
+                        estimated_cost: (() => {
+                          const entry = view.aiCosts?.players.find(
+                            (player) => player.slot === slot,
+                          );
+                          return entry ? costLabel(entry.cost) : null;
+                        })(),
                       }),
                     ),
                   }}

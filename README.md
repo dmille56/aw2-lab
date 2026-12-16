@@ -119,7 +119,10 @@ Use the same ROM and compatible mGBA build. The launcher restores the committed
 board, reconciles interrupted commands, and issues fresh browser links for the
 original human seats. AI seats start fresh conversations from the restored board
 with their saved models and settings. Previous logs and conversations stay in
-the run directory.
+the run directory. Estimated USD inference costs shown during play and in the
+post-match summary start over on resume: totals cover only the resumed session,
+while costs incurred before the interruption remain in the run directory's turn
+logs.
 The new server uses a fresh local port. Stop any earlier launcher for that run
 before resuming.
 

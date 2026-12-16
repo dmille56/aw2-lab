@@ -1,7 +1,9 @@
 import type { VersusOutcome } from "./BoardTurn";
+import type { AICostReport } from "./ai_settings";
 import { PlayerMatchStats } from "./PlayerMatchStats";
 import { playerName } from "./presentation";
 import type { StateResponse } from "./state";
+import { costLabel } from "./tournament/format";
 
 const outcomeLabels: Record<VersusOutcome, string> = {
   win: "Victory",
@@ -19,9 +21,11 @@ function displayName(id: string) {
 export function PostMatchSummary({
   snapshot,
   yourSlot,
+  aiCosts,
 }: {
   snapshot: StateResponse;
   yourSlot: number | null;
+  aiCosts?: AICostReport | null;
 }) {
   const { configuration } = snapshot.summary;
   const game = snapshot.observation?.game_state;
@@ -78,6 +82,23 @@ export function PostMatchSummary({
           })}
         </tbody>
       </table>
+      {aiCosts && aiCosts.players.length > 0 && (
+        <>
+          <h3>AI inference costs</h3>
+          <dl>
+            {aiCosts.players.map(({ slot, cost }) => (
+              <div key={slot}>
+                <dt>Player {slot.slice(-1)} (estimated USD)</dt>
+                <dd>{costLabel(cost)}</dd>
+              </div>
+            ))}
+            <div>
+              <dt>Match total across AI slots (estimated USD)</dt>
+              <dd>{costLabel(aiCosts.total)}</dd>
+            </div>
+          </dl>
+        </>
+      )}
       {stats?.length ? (
         <>
           <h3>Final match stats</h3>

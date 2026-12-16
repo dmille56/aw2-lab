@@ -3670,6 +3670,22 @@ test("claims a local launch link once and connects without persisting its creden
       },
     });
   });
+  await page.route("**/local-launch/matches/*/ai-costs", async (route) => {
+    expect(route.request().headers().authorization).toBe(`Bearer ${token}`);
+    await route.fulfill({
+      json: {
+        players: [
+          {
+            slot: "slot_2",
+            usd: "0.02",
+            reported: true,
+            incomplete: true,
+          },
+        ],
+        total: { usd: "0.02", reported: true, incomplete: true },
+      },
+    });
+  });
   await page.route("**/local-launch/claim", async (route) => {
     claims++;
     expect(new URL(page.url()).hash).toBe("");
@@ -3687,6 +3703,8 @@ test("claims a local launch link once and connects without persisting its creden
     settings.getByText("provider/rival", { exact: true }),
   ).toBeVisible();
   await expect(settings.getByText("off", { exact: true })).toBeVisible();
+  await expect(settings.getByText("Match total (estimated USD)")).toBeVisible();
+  await expect(settings.getByText("$0.020000 (partial)")).toHaveCount(2);
   await expect(page.locator("#token")).toHaveValue("");
   expect(new URL(page.url()).hash).toBe("");
   expect(

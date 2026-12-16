@@ -10,8 +10,16 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from aw2_lab.ai_turn_log import InferenceCost
 from aw2_lab.api.v1 import Caller, Service
+from aw2_lab.match_contract import PlayerSlot
 from aw2_lab.play_resume import HostSettings
+
+
+def cost_data(cost: InferenceCost | None) -> dict[str, str | bool]:
+    """Serialize one estimated cost with the shared usd/reported/incomplete shape."""
+    cost = cost if cost is not None else InferenceCost()
+    return {"usd": str(cost.usd), "reported": cost.reported, "incomplete": cost.incomplete}
 
 
 class LocalLaunch:
@@ -29,11 +37,21 @@ class LocalLaunch:
         self.match_id: UUID | None = None
         self.host_settings = host_settings
         self.tickets: dict[str, tuple[str, float]] = {}
+        self.ai_slot_costs: dict[PlayerSlot, InferenceCost] = {}
         app.add_middleware(WatchAccess, launch=self)
         app.add_api_route("/local-launch/claim", self.claim, methods=["POST"])
         app.add_api_route("/local-launch/watch/{match_id}", self.watch_link, methods=["POST"])
         app.add_api_route(
             "/local-launch/matches/{match_id}/ai-settings", self.ai_settings, methods=["GET"]
+        )
+        app.add_api_route(
+            "/local-launch/matches/{match_id}/ai-costs", self.ai_costs, methods=["GET"]
+        )
+
+    def record_ai_cost(self, slot: PlayerSlot, cost: InferenceCost) -> None:
+        """Snapshot the play runner's latest per-slot estimate for client display."""
+        self.ai_slot_costs[slot] = InferenceCost(
+            usd=cost.usd, reported=cost.reported, incomplete=cost.incomplete
         )
 
     async def ai_settings(self, match_id: UUID, matches: Service, caller: Caller) -> JSONResponse:
@@ -50,6 +68,28 @@ class LocalLaunch:
             else []
         )
         return JSONResponse({"players": players}, headers={"Cache-Control": "no-store"})
+
+    async def ai_costs(self, match_id: UUID, matches: Service, caller: Caller) -> JSONResponse:
+        if match_id != self.match_id:
+            raise HTTPException(404, "Match is no longer available")
+        await matches.inspect(caller, match_id)
+        settings = self.host_settings
+        players = (
+            [
+                {"slot": slot.value, **cost_data(self.ai_slot_costs.get(slot))}
+                for slot in settings.models
+            ]
+            if settings
+            else []
+        )
+        total = InferenceCost()
+        for slot in settings.models if settings else ():
+            if (cost := self.ai_slot_costs.get(slot)) is not None:
+                total.add(cost)
+        return JSONResponse(
+            {"players": players, "total": cost_data(total)},
+            headers={"Cache-Control": "no-store"},
+        )
 
     def browser_url(self, token: str) -> str:
         now = time.monotonic()
@@ -114,6 +154,7 @@ class WatchAccess:
                 allowed = {
                     "/v1/capabilities",
                     f"/local-launch/matches/{self.launch.match_id}/ai-settings",
+                    f"/local-launch/matches/{self.launch.match_id}/ai-costs",
                     *(
                         prefix + p
                         for p in (

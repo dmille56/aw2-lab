@@ -503,3 +503,172 @@ it("continues following accepted emulator actions beyond fifteen seconds", async
     vi.useRealTimers();
   }
 });
+
+it("re-reads AI costs after the match finishes so the settled total replaces the partial one", async () => {
+  vi.useFakeTimers();
+  let costReads = 0;
+  const finished = structuredClone(fixture);
+  finished.summary.lifecycle = "finished";
+  const costs = {
+    players: [
+      { slot: "slot_2", usd: "0.05", reported: true, incomplete: false },
+    ],
+    total: { usd: "0.05", reported: true, incomplete: false },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => {
+      if (url.endsWith("/capabilities")) return response(capabilities);
+      if (url.endsWith("/identity"))
+        return new Response(
+          JSON.stringify({
+            contract_version: 1,
+            match_id: fixture.summary.match_id,
+            role: "player",
+            player_slot: "slot_1",
+          }),
+          { headers: { "X-AW2-AI-Settings": "1" } },
+        );
+      if (url.endsWith("/ai-settings"))
+        return response({
+          players: [
+            { slot: "slot_2", model: "provider/rival", thinking: "off" },
+          ],
+        });
+      if (url.endsWith("/ai-costs")) {
+        costReads++;
+        return response(costs);
+      }
+      if (url.endsWith("/events")) return new Promise<Response>(() => {});
+      return response(finished);
+    }),
+  );
+  const view = session();
+  try {
+    await view.connect(fixture.summary.match_id, "private");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(view.getSnapshot().ready).toBe(true);
+    expect(view.getSnapshot().aiCosts?.total.usd).toBe("0.05");
+    expect(costReads).toBe(1);
+    await vi.advanceTimersByTimeAsync(2000);
+    // The runner settles final estimates after the last event; re-read them.
+    expect(costReads).toBe(2);
+    expect(view.getSnapshot().aiCosts?.total.usd).toBe("0.05");
+    await vi.advanceTimersByTimeAsync(43000);
+    // Slow hosts may settle later, so the bounded schedule keeps re-reading.
+    expect(costReads).toBe(5);
+  } finally {
+    view.disconnect();
+    vi.useRealTimers();
+  }
+});
+
+it("polls AI costs between gameplay events while the match is active", async () => {
+  vi.useFakeTimers();
+  let costReads = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => {
+      if (url.endsWith("/capabilities")) return response(capabilities);
+      if (url.endsWith("/identity"))
+        return new Response(
+          JSON.stringify({
+            contract_version: 1,
+            match_id: fixture.summary.match_id,
+            role: "player",
+            player_slot: "slot_1",
+          }),
+          { headers: { "X-AW2-AI-Settings": "1" } },
+        );
+      if (url.endsWith("/ai-settings"))
+        return response({
+          players: [
+            { slot: "slot_2", model: "provider/rival", thinking: "off" },
+          ],
+        });
+      if (url.endsWith("/ai-costs")) {
+        costReads++;
+        return response({
+          players: [],
+          total: { usd: "0.01", reported: true, incomplete: true },
+        });
+      }
+      if (url.endsWith("/events")) return new Promise<Response>(() => {});
+      return response(fixture);
+    }),
+  );
+  const view = session();
+  try {
+    await view.connect(fixture.summary.match_id, "private");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(costReads).toBe(1);
+    // Quiet turns emit no events, so costs need an independent poll.
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(costReads).toBe(2);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(costReads).toBe(3);
+    view.disconnect();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(costReads).toBe(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("skips a cost poll while an earlier cost read is still in flight", async () => {
+  vi.useFakeTimers();
+  let costRequests = 0;
+  let releaseCost: (value: Response) => void = () => {};
+  const pendingCost = new Promise<Response>((resolve) => {
+    releaseCost = resolve;
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => {
+      if (url.endsWith("/capabilities")) return response(capabilities);
+      if (url.endsWith("/identity"))
+        return new Response(
+          JSON.stringify({
+            contract_version: 1,
+            match_id: fixture.summary.match_id,
+            role: "player",
+            player_slot: "slot_1",
+          }),
+          { headers: { "X-AW2-AI-Settings": "1" } },
+        );
+      if (url.endsWith("/ai-settings"))
+        return response({
+          players: [
+            { slot: "slot_2", model: "provider/rival", thinking: "off" },
+          ],
+        });
+      if (url.endsWith("/ai-costs")) {
+        costRequests++;
+        return pendingCost;
+      }
+      if (url.endsWith("/events")) return new Promise<Response>(() => {});
+      return response(fixture);
+    }),
+  );
+  const view = session();
+  try {
+    await view.connect(fixture.summary.match_id, "private");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(costRequests).toBe(1);
+    // Slow responses must not be replaced by overlapping polls.
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(costRequests).toBe(1);
+    releaseCost(
+      response({
+        players: [],
+        total: { usd: "0.03", reported: true, incomplete: false },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(view.getSnapshot().aiCosts?.total.usd).toBe("0.03");
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(costRequests).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});

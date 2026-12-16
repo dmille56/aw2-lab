@@ -580,6 +580,34 @@ describe("React viewer", () => {
     expect(screen.getByText("/tmp/aw2-run")).toBeVisible();
   });
 
+  it("shows AI inference costs in the post-match summary", () => {
+    const { rerender } = render(
+      <PostMatchSummary snapshot={snapshot} yourSlot={1} />,
+    );
+    expect(screen.queryByText("AI inference costs")).toBeNull();
+    rerender(
+      <PostMatchSummary
+        snapshot={snapshot}
+        yourSlot={1}
+        aiCosts={{
+          players: [
+            {
+              slot: "slot_2",
+              cost: { usd: "0.02", reported: true, incomplete: true },
+            },
+          ],
+          total: { usd: "0.02", reported: true, incomplete: true },
+        }}
+      />,
+    );
+    expect(screen.getByText("AI inference costs")).toBeVisible();
+    expect(screen.getByText("Player 2 (estimated USD)")).toBeVisible();
+    expect(
+      screen.getByText("Match total across AI slots (estimated USD)"),
+    ).toBeVisible();
+    expect(screen.getAllByText("$0.020000 (partial)")).toHaveLength(2);
+  });
+
   it("shows ongoing capture on the board and in the property inspector", async () => {
     vi.stubGlobal(
       "fetch",

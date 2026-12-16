@@ -8,7 +8,11 @@ import { MATCH_ID, validateState, type StateResponse } from "./state";
 import { validateCapabilitiesResponse } from "./capabilities";
 import type { CapabilitiesResponse } from "./capabilities";
 import { humanSlot } from "./presentation";
-import { readAIPlayers } from "./ai_settings";
+import {
+  readAIPlayers,
+  readAICostReport,
+  type AICostReport,
+} from "./ai_settings";
 
 type GameplayAction = components["schemas"]["GameplayCommandRequest"]["action"];
 type GameplayCommandRequest = components["schemas"]["GameplayCommandRequest"];
@@ -47,6 +51,7 @@ interface Connection {
 }
 export interface ViewState {
   aiPlayers?: ReturnType<typeof readAIPlayers>;
+  aiCosts: AICostReport | null;
   snapshot: StateResponse | null;
   identity: MatchIdentity | null;
   capabilities: CapabilitiesResponse | null;
@@ -91,6 +96,7 @@ export class MatchSession {
   private generation = 0;
   private listeners = new Set<() => void>();
   private state: ViewState = {
+    aiCosts: null,
     snapshot: null,
     identity: null,
     capabilities: null,
@@ -111,7 +117,25 @@ export class MatchSession {
   };
   private update(patch: Partial<ViewState>) {
     this.state = { ...this.state, ...patch };
+    this.syncCostPolling();
     this.listeners.forEach((listener) => listener());
+  }
+  private costPoll: ReturnType<typeof setInterval> | null = null;
+  private syncCostPolling() {
+    const active =
+      this.connection !== null &&
+      (this.state.aiPlayers?.length ?? 0) > 0 &&
+      this.state.snapshot?.summary.lifecycle !== "finished";
+    if (active && this.costPoll === null)
+      this.costPoll = setInterval(() => {
+        // Costs accrue while the AI thinks, between gameplay events.
+        const c = this.connection;
+        if (c) void this.readAICosts(c);
+      }, 10_000);
+    else if (!active && this.costPoll !== null) {
+      clearInterval(this.costPoll);
+      this.costPoll = null;
+    }
   }
   private clearImage() {
     if (this.state.image) URL.revokeObjectURL(this.state.image);
@@ -125,6 +149,7 @@ export class MatchSession {
     this.update({
       snapshot: null,
       aiPlayers: [],
+      aiCosts: null,
       identity: null,
       capabilities: null,
       command: null,
@@ -135,8 +160,22 @@ export class MatchSession {
     });
   };
   private render(snapshot: StateResponse) {
+    const finishedBefore =
+      this.state.snapshot?.summary.lifecycle === "finished";
     this.clearImage();
     this.update({ snapshot });
+    if (!finishedBefore && snapshot.summary.lifecycle === "finished") {
+      // The runner settles the final cost estimates after the last match event,
+      // so re-read them once the stream has gone quiet; slow hosts may take
+      // longer than the first reads.
+      const c = this.connection;
+      if (c)
+        for (const delay of [2000, 8000, 20000, 45000])
+          setTimeout(() => {
+            if (this.connection === c && this.state.aiPlayers?.length)
+              void this.readAICosts(c);
+          }, delay);
+    }
   }
   private async request(c: Connection, suffix: string, optional = false) {
     const apiBase = await getApiBase();
@@ -177,6 +216,35 @@ export class MatchSession {
     } catch {
       // Match metadata is optional on servers started outside the local play launcher.
     }
+    void this.readAICosts(c);
+  }
+  private costInFlight = false;
+  private async readAICosts(c: Connection) {
+    // Keep a single read in flight so a slow response can never be replaced
+    // by a newer one before it applies.
+    if (this.costInFlight) return;
+    this.costInFlight = true;
+    try {
+      const base = await getApiBase();
+      const response = await fetch(
+        `${base}/local-launch/matches/${c.id}/ai-costs`,
+        {
+          headers: { Authorization: `Bearer ${c.token}` },
+          signal: requestSignal(c),
+          cache: "no-store",
+          credentials: "omit",
+          redirect: "error",
+        },
+      );
+      if (!response.ok || this.connection !== c) return;
+      const value: unknown = await response.json();
+      const report = readAICostReport(value);
+      if (this.connection === c && report) this.update({ aiCosts: report });
+    } catch {
+      // Cost estimates are optional match metadata from the local launcher.
+    } finally {
+      this.costInFlight = false;
+    }
   }
   private async checkCapabilities(c: Connection) {
     const apiBase = await getApiBase();
@@ -209,6 +277,8 @@ export class MatchSession {
             value.summary.revision >= this.state.snapshot.summary.revision)
         )
           this.render(value);
+        if (this.connection === c && this.state.aiPlayers?.length)
+          void this.readAICosts(c);
       }
     })();
     try {
