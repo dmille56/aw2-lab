@@ -2772,6 +2772,21 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     - [ ] Pass =pre-commit run --all-files= and review the result with the
       user before closing.
 
+*** TODO Show the AI thinking level in the post-match summary
+    Human request (2026-12-16): Extend the post-match summary to show each AI
+    player's thinking level alongside the estimated inference costs.
+    Technical context: the client already parses the per-slot model and
+    thinking values (=readAIPlayers= in =ai_settings.ts=) and shows them in
+    the "AI match settings" sidebar panel, but the post-match summary component
+    (=PostMatchSummary.tsx=) currently receives only the cost report, so the
+    thinking levels need to be passed through (or read from the same source)
+    and rendered next to each player's cost row.
+    - [ ] Pass the AI players' thinking levels to the post-match summary and
+      show them per AI player slot.
+    - [ ] Add ROM-independent component tests for the thinking-level display.
+    - [ ] Pass =pre-commit run --all-files= and review the result with the
+      user before closing.
+
 *** IN-PROGRESS Playtest and accept the redesign
     Depends on integrated feedback. Playtest selection, movement, attack,
     purchasing, unloading, cancellation, end turn, and error recovery against
