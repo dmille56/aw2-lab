@@ -483,6 +483,7 @@ export function App() {
                 snapshot={snapshot}
                 yourSlot={view.connected ? yourSlot : null}
                 aiCosts={view.aiCosts}
+                aiPlayers={view.aiPlayers}
               />
             )}
             <CommandFeedback

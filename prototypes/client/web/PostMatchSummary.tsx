@@ -1,5 +1,5 @@
 import type { VersusOutcome } from "./BoardTurn";
-import type { AICostReport } from "./ai_settings";
+import type { AICostReport, AIPlayer } from "./ai_settings";
 import { PlayerMatchStats } from "./PlayerMatchStats";
 import { playerName } from "./presentation";
 import type { StateResponse } from "./state";
@@ -22,10 +22,12 @@ export function PostMatchSummary({
   snapshot,
   yourSlot,
   aiCosts,
+  aiPlayers,
 }: {
   snapshot: StateResponse;
   yourSlot: number | null;
   aiCosts?: AICostReport | null;
+  aiPlayers?: AIPlayer[] | null;
 }) {
   const { configuration } = snapshot.summary;
   const game = snapshot.observation?.game_state;
@@ -88,7 +90,16 @@ export function PostMatchSummary({
           <dl>
             {aiCosts.players.map(({ slot, cost }) => (
               <div key={slot}>
-                <dt>Player {slot.slice(-1)} (estimated USD)</dt>
+                <dt>
+                  Player {slot.slice(-1)} (estimated USD)
+                  {aiPlayers?.some((player) => player.slot === slot) ? (
+                    <span className="ai-thinking-level">
+                      {" · Thinking: "}
+                      {aiPlayers.find((player) => player.slot === slot)
+                        ?.thinking ?? "Unavailable"}
+                    </span>
+                  ) : null}
+                </dt>
                 <dd>{costLabel(cost)}</dd>
               </div>
             ))}

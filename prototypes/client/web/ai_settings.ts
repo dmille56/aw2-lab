@@ -1,7 +1,11 @@
 import type { components } from "./generated/api";
 
 type PlayerSlot = components["schemas"]["PlayerSlot"];
-type AIPlayer = { slot: PlayerSlot; model: string; thinking: string | null };
+export type AIPlayer = {
+  slot: PlayerSlot;
+  model: string;
+  thinking: string | null;
+};
 export type AICost = { usd: string; reported: boolean; incomplete: boolean };
 export type AICostReport = {
   players: { slot: PlayerSlot; cost: AICost }[];

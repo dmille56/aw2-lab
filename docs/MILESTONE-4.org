@@ -2781,9 +2781,9 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     (=PostMatchSummary.tsx=) currently receives only the cost report, so the
     thinking levels need to be passed through (or read from the same source)
     and rendered next to each player's cost row.
-    - [ ] Pass the AI players' thinking levels to the post-match summary and
+    - [X] Pass the AI players' thinking levels to the post-match summary and
       show them per AI player slot.
-    - [ ] Add ROM-independent component tests for the thinking-level display.
+    - [X] Add ROM-independent component tests for the thinking-level display.
     - [ ] Pass =pre-commit run --all-files= and review the result with the
       user before closing.
 

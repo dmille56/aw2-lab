@@ -608,6 +608,39 @@ describe("React viewer", () => {
     expect(screen.getAllByText("$0.020000 (partial)")).toHaveLength(2);
   });
 
+  it("shows AI thinking levels in the post-match summary", () => {
+    const aiCosts = {
+      players: [
+        {
+          slot: "slot_2" as const,
+          cost: { usd: "0.02", reported: true, incomplete: false },
+        },
+        {
+          slot: "slot_3" as const,
+          cost: { usd: "0.01", reported: true, incomplete: false },
+        },
+      ],
+      total: { usd: "0.03", reported: true, incomplete: false },
+    };
+    const { rerender } = render(
+      <PostMatchSummary
+        snapshot={snapshot}
+        yourSlot={1}
+        aiCosts={aiCosts}
+        aiPlayers={[
+          { slot: "slot_2", model: "gpt-5", thinking: "medium" },
+          { slot: "slot_3", model: "claude", thinking: null },
+        ]}
+      />,
+    );
+    expect(screen.getByText("· Thinking: medium")).toBeVisible();
+    expect(screen.getByText("· Thinking: Unavailable")).toBeVisible();
+    rerender(
+      <PostMatchSummary snapshot={snapshot} yourSlot={1} aiCosts={aiCosts} />,
+    );
+    expect(screen.queryByText(/Thinking:/)).toBeNull();
+  });
+
   it("shows ongoing capture on the board and in the property inspector", async () => {
     vi.stubGlobal(
       "fetch",
