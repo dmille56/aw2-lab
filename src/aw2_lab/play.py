@@ -52,13 +52,20 @@ from aw2_lab.map_catalog import MAPS_BY_ID
 from aw2_lab.match_contract import CO_ID_VALUES, CommandStatus, MatchLifecycle, PlayerSlot
 from aw2_lab.match_controller import MatchController
 from aw2_lab.match_events import EventSubscription, MatchEvent, MatchUpdatedEvent, SnapshotEvent
-from aw2_lab.pi_sandbox import LocalServer, PiSandbox, resolve_local_thinking, sandbox_relay
+from aw2_lab.pi_sandbox import (
+    LocalServer,
+    PiSandbox,
+    is_local_model,
+    resolve_seat_thinking,
+    sandbox_relay,
+)
 from aw2_lab.play_resume import (
     DEFAULT_THINKING,
     HostSettings,
     ResumeError,
     RunMetadata,
     SavedPlayRun,
+    Thinking,
     load_play_run,
     lock_play_run,
     replace_private_file,
@@ -250,8 +257,8 @@ def add_ai_arguments(result: argparse.ArgumentParser, *, resuming: bool = False)
         choices=("off", "minimal", "low", "medium", "high", "xhigh", "max"),
         default=None,
         help=(
-            "reasoning level for AI seats; unset keeps the launcher default, "
-            "which downgrades to off with a warning when a sandboxed seat is local/MODEL"
+            "reasoning level for AI seats; unset keeps the launcher default for "
+            "hosted seats while sandboxed local/MODEL seats record off"
         ),
     )
     result.add_argument("--ai-turn-timeout", type=positive, default=None if resuming else 600)
@@ -794,6 +801,7 @@ async def run(
         .expanduser()
         .resolve()
     )
+    requested_thinking = getattr(args, "thinking", None)
     with ExitStack() as stack:
         resumed = None
         if resume_dir is not None:
@@ -823,16 +831,43 @@ async def run(
             raise PlayError(
                 "AI requires Pi and an available model for each seat; use --model or --model-N."
             )
+        saved = resumed.metadata.host_settings if resumed is not None else None
+        saved_seats = saved.seat_thinking if saved is not None else None
         sandbox = None
+        seat_thinking: dict[PlayerSlot, Thinking] = {}
         if args.sandbox_pi and executable:
-            thinking = resolve_local_thinking(models.values(), args.thinking)
-            if thinking != args.thinking:
-                args = argparse.Namespace(**vars(args) | {"thinking": thinking})
+            # Per-seat levels let a mixed hosted/local run keep the hosted
+            # seats at the requested or default level; local seats, which Pi
+            # clamps to off, record off beside them instead of downgrading
+            # the whole run. An explicitly requested non-off level still
+            # fails loudly on a local seat before any storage happens. A
+            # level inherited from the saved run is not an explicit request:
+            # it resolves per seat, so a seat that became a sandboxed local
+            # records off while the other seats keep the saved level.
+            seat_thinking = resolve_seat_thinking(
+                models, args.thinking, inherited=requested_thinking is None
+            )
             sandbox = PiSandbox.load(executable, models.values())
             await sandbox.check_provider_auth()
             executable = str(sandbox.executable)
-        elif slots and args.thinking is None:
-            args = argparse.Namespace(**vars(args) | {"thinking": DEFAULT_THINKING})
+        elif slots:
+            seat_thinking = {slot: args.thinking or DEFAULT_THINKING for slot in slots}
+        if requested_thinking is None and saved is not None and saved_seats is not None:
+            # Resume keeps the level each unchanged seat launched at instead of
+            # re-deriving every seat from today's defaults. Seats whose model
+            # was replaced keep the freshly resolved level, and a sandboxed
+            # local seat keeps the policy level — Pi clamps local models to
+            # off, so a pre-sandbox saved level for that seat must not record
+            # a level that never runs. An explicit --thinking already won
+            # precedence through resume_settings.
+            seat_thinking = {
+                slot: saved_seats[slot]
+                if slot in saved_seats
+                and saved.models.get(slot) == models.get(slot)
+                and not (sandbox is not None and is_local_model(models[slot]))
+                else seat_thinking[slot]
+                for slot in slots
+            }
         if resumed is None:
             try:
                 root.mkdir(parents=True, mode=0o700)
@@ -852,6 +887,7 @@ async def run(
                 executable,
                 stop,
                 sandbox=sandbox,
+                seat_thinking=seat_thinking,
                 on_ready=on_ready,
                 on_result=on_result,
                 on_ai_cost=on_ai_cost,
@@ -933,6 +969,7 @@ async def _serve_run(
     stop: asyncio.Event,
     *,
     sandbox: PiSandbox | None = None,
+    seat_thinking: dict[PlayerSlot, Thinking],
     on_ready: Callable[[UUID], None] | None,
     on_result: Callable[[StateResponse], None] | None,
     on_ai_cost: Callable[[PlayerSlot, InferenceCost], None] | None,
@@ -945,6 +982,7 @@ async def _serve_run(
         human_slot=args.human_slot,
         models=models,
         thinking=args.thinking,
+        seat_thinking=seat_thinking,
         ai_mcp_profile=args.ai_mcp_profile,
         sandbox_pi=sandbox is not None,
         ai_turn_timeout=args.ai_turn_timeout,
@@ -1103,7 +1141,7 @@ async def _serve_run(
                         run_dir=root,
                         model=model,
                         executable=executable,
-                        thinking=args.thinking,
+                        thinking=seat_thinking[slot],
                         timeout=args.ai_turn_timeout,
                         budget=budget,
                         stop=stop,

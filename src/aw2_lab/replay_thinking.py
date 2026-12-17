@@ -191,11 +191,22 @@ def read_ai_usage(
     settings = saved_metadata.get("host_settings")
     configured = settings.get("models") if isinstance(settings, dict) else None
     thinking = None
+    # Newer records carry the effective level each seat launched at; a mixed
+    # hosted/local run can differ per seat. Older records keep one run-level
+    # value for every player.
+    seat_thinking: dict[str, Thinking] = {}
     if isinstance(settings, dict):
         try:
             thinking = _THINKING.validate_python(settings.get("thinking"))
         except ValidationError:
             pass
+        seats = settings.get("seat_thinking")
+        if isinstance(seats, dict):
+            for key, value in seats.items():
+                try:
+                    seat_thinking[str(key)] = _THINKING.validate_python(value)
+                except ValidationError:
+                    pass
     players = []
     total = InferenceCost()
     credentials = _run_credentials(root)
@@ -233,7 +244,7 @@ def read_ai_usage(
                 models=tuple(redact_log_text(name, credentials) for name in model_names),
                 configured_model=not models and fallback is not None,
                 estimated_cost=cost.display() if cost.reported else None,
-                thinking=thinking,
+                thinking=seat_thinking.get(slot.value, thinking),
             )
         )
     if not players:

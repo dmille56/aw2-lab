@@ -59,6 +59,8 @@ export interface TournamentSnapshot {
   podium: Partial<Record<"first" | "second" | "third", string>>;
   initial_elo: number;
   thinking: string | null;
+  // Older servers omit the label; views fall back to the raw level.
+  thinking_label?: string | null;
   ai_mcp_profile: string;
   elo_history: EloUpdate[];
   runtime: TournamentRuntime;
@@ -88,6 +90,8 @@ export interface ComparisonRun {
   rules: components["schemas"]["RuleConfiguration"];
   settings: {
     thinking: string | null;
+    // Older servers omit the label; views fall back to the raw level.
+    thinking_label?: string | null;
     ai_mcp_profile: string;
     sandbox_pi: boolean;
     ai_turn_timeout: number;

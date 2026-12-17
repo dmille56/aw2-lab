@@ -51,8 +51,8 @@ from aw2_lab.match_contract import (
     MatchLifecycle,
     PlayerSlot,
 )
-from aw2_lab.pi_sandbox import LocalServer, PiSandbox, resolve_local_thinking
-from aw2_lab.play_resume import DEFAULT_THINKING
+from aw2_lab.pi_sandbox import LocalServer, PiSandbox, resolve_seat_thinking
+from aw2_lab.play_resume import DEFAULT_THINKING, Thinking
 from aw2_lab.replay import open_replay
 from aw2_lab.sdk import AsyncAW2Client, SDKError
 from aw2_lab.state_validation import load_battle_layout
@@ -289,6 +289,7 @@ async def run_trial(
     rom: Path,
     args: argparse.Namespace,
     *,
+    thinking: str,
     sandbox: PiSandbox | None = None,
 ) -> dict[str, object]:
     match_id, token, credentials = prepare_trial(root, scenario)
@@ -326,7 +327,7 @@ async def run_trial(
                 run_dir=root,
                 model=model,
                 executable=executable,
-                thinking=args.thinking,
+                thinking=thinking,
                 timeout=args.ai_turn_timeout,
                 budget=play.TurnBudget(1),
                 stop=asyncio.Event(),
@@ -373,6 +374,7 @@ async def compare(
     executable: str,
     rom: Path,
     args: argparse.Namespace,
+    seat_thinking: dict[str, Thinking],
     *,
     sandbox: PiSandbox | None = None,
 ) -> None:
@@ -387,7 +389,9 @@ async def compare(
             files("aw2_lab").joinpath("ai_prompt.md").read_bytes()
         ).hexdigest(),
         "models": args.model,
-        "thinking": args.thinking,
+        # Per-seat effective levels: a sandboxed local model records off while
+        # hosted models keep the requested level or the launcher default.
+        "seat_thinking": seat_thinking,
         "sandbox_pi": sandbox is not None,
         "repeats": args.repeats,
         "timeout_seconds": args.ai_turn_timeout,
@@ -425,6 +429,7 @@ async def compare(
                             executable,
                             rom,
                             args,
+                            thinking=seat_thinking[model],
                             sandbox=sandbox,
                         )
                         row = {
@@ -433,6 +438,7 @@ async def compare(
                             "model": model,
                             "variant": variant.name,
                             "repeat": repeat,
+                            "thinking": seat_thinking[model],
                             **result,
                         }
                         report.write(json.dumps(row) + "\n")
@@ -467,8 +473,8 @@ def parser() -> argparse.ArgumentParser:
         choices=("off", "minimal", "low", "medium", "high", "xhigh", "max"),
         default=None,
         help=(
-            "reasoning level for the benchmark; unset keeps the launcher default, "
-            "which downgrades to off with a warning when a model is local/MODEL"
+            "reasoning level for the benchmark; unset keeps the launcher default "
+            "for hosted models while sandboxed local/MODEL models record off"
         ),
     )
     run.add_argument("--ai-turn-timeout", type=play.positive, default=600)
@@ -498,14 +504,17 @@ def main(argv: list[str] | None = None) -> None:
         if executable is None:
             raise BenchmarkError("Pi is required to run the benchmark. Use --pi-bin to select it.")
         sandbox = None
+        # Key every model to itself: resolve_seat_thinking reads each seat's
+        # model string, and the per-seat levels let a sandboxed local model
+        # record off while the hosted models beside it keep the requested or
+        # default level.
+        seats = {model: model for model in dict.fromkeys(args.model)}
         if args.sandbox_pi:
-            args = argparse.Namespace(
-                **vars(args) | {"thinking": resolve_local_thinking(args.model, args.thinking)}
-            )
+            seat_thinking = resolve_seat_thinking(seats, args.thinking)
             sandbox = PiSandbox.load(executable, args.model)
             executable = str(sandbox.executable)
-        elif args.thinking is None:
-            args = argparse.Namespace(**vars(args) | {"thinking": DEFAULT_THINKING})
+        else:
+            seat_thinking = {model: args.thinking or DEFAULT_THINKING for model in seats}
         candidate = args.prompt_file.expanduser().read_text().strip() if args.prompt_file else None
         if candidate == "":
             raise BenchmarkError("The candidate prompt file is empty.")
@@ -519,6 +528,7 @@ def main(argv: list[str] | None = None) -> None:
                     executable,
                     rom,
                     args,
+                    seat_thinking,
                     sandbox=sandbox,
                 )
             )

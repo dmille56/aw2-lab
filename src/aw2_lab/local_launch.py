@@ -59,9 +59,17 @@ class LocalLaunch:
             raise HTTPException(404, "Match is no longer available")
         await matches.inspect(caller, match_id)
         settings = self.host_settings
+        seats = settings.seat_thinking if settings else None
         players = (
             [
-                {"slot": slot, "model": model, "thinking": settings.thinking}
+                # Per-seat levels let a mixed hosted/local run show the level
+                # each seat actually launched at; older records keep the
+                # run-level value.
+                {
+                    "slot": slot,
+                    "model": model,
+                    "thinking": (seats or {}).get(slot, settings.thinking),
+                }
                 for slot, model in settings.models.items()
             ]
             if settings

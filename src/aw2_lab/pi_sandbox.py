@@ -12,7 +12,7 @@ import shutil
 import socket
 import subprocess
 import sys
-from collections.abc import AsyncIterator, Iterable, Iterator
+from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from compression import zstd
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
@@ -181,35 +181,56 @@ def validate_local_thinking(models: Iterable[str], thinking: str | None) -> None
         raise ValueError(LOCAL_THINKING_CONFLICT)
 
 
-def resolve_local_thinking(models: Iterable[str], thinking: Thinking | None) -> str:
-    """Return the effective thinking level for a run's model roster.
+def is_local_model(model: str | None) -> bool:
+    """Whether a Pi model string names the sandbox's local provider.
 
-    An unset level keeps the launcher default, but a local seat is declared
-    non-reasoning and Pi clamps it to off, so the implicit default downgrades
-    to off with a warning instead of recording a level that never runs. An
-    explicit non-off level still fails loudly, because a silent clamp would
-    also strip reasoning from hosted seats in a mixed run.
-
-    Rosters may carry any Pi model string, so the local-seat check reads the
-    provider prefix leniently; sandbox-only provider validation stays in
-    sandbox_model and PiSandbox.load.
-
-    TODO: track per-seat thinking levels (MILESTONE-5.org) so a mixed
-    hosted/local run can keep hosted seats at the launcher default instead of
-    downgrading every seat to off.
+    Rosters may carry any Pi model string, so the provider prefix is read
+    leniently; sandbox-only provider validation stays in sandbox_model and
+    PiSandbox.load.
     """
-    has_local = any((model or "").partition("/")[0] == "local" for model in models)
+    return (model or "").partition("/")[0] == "local"
+
+
+def resolve_seat_thinking[Seat](
+    models: Mapping[Seat, str], thinking: Thinking | None, *, inherited: bool = False
+) -> dict[Seat, Thinking]:
+    """Return the effective thinking level per seat, keyed like ``models``.
+
+    An unset level keeps the launcher default for hosted seats, but a local
+    seat is declared non-reasoning and Pi clamps it to off, so each local
+    seat records off on its own instead of downgrading the whole run: a mixed
+    hosted/local run keeps hosted seats at the launcher default. An explicit
+    non-off level still fails loudly when a local seat is present, because a
+    silent clamp would record a level the local seat never runs.
+
+    An inherited level — one a saved run recorded rather than the current
+    invocation requesting — resolves per seat even with local seats present:
+    the local seats still record off while the other seats keep the inherited
+    level.
+
+    The local-seat check reads the provider prefix leniently; see
+    is_local_model.
+    """
+    local = {seat for seat, model in models.items() if is_local_model(model)}
     if thinking is None:
-        if has_local:
+        if local:
             _LOG.warning(
-                "Local sandbox models are declared non-reasoning; thinking defaults to "
-                "off. Pass --thinking off to run without this warning."
+                "Local sandbox models are declared non-reasoning; those seats record "
+                "thinking off while hosted seats keep the launcher default."
             )
-            return "off"
-        return DEFAULT_THINKING
-    if thinking != "off" and has_local:
-        raise ValueError(LOCAL_THINKING_CONFLICT)
-    return thinking
+        hosted: Thinking = DEFAULT_THINKING
+    elif thinking == "off":
+        hosted = "off"
+    else:
+        if local:
+            if not inherited:
+                raise ValueError(LOCAL_THINKING_CONFLICT)
+            _LOG.warning(
+                "Local sandbox models are declared non-reasoning; those seats record "
+                "thinking off while the other seats keep the inherited level."
+            )
+        hosted = thinking
+    return {seat: "off" if seat in local else hosted for seat in models}
 
 
 def sandbox_model_config(

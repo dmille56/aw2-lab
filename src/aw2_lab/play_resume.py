@@ -33,6 +33,10 @@ class HostSettings(BaseModel):
     human_slot: int = Field(ge=1, le=4)
     models: dict[PlayerSlot, str]
     thinking: Thinking | None = None
+    # The effective thinking level each seat launched at. A mixed hosted/local
+    # run can differ per seat: local seats record off while hosted seats keep
+    # the requested level or the launcher default.
+    seat_thinking: dict[PlayerSlot, Thinking] | None = None
     ai_mcp_profile: Literal["standard", "compact"]
     sandbox_pi: bool = False
     ai_turn_timeout: float = Field(gt=0, lt=86400)

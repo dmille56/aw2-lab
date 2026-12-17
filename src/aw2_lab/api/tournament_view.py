@@ -47,7 +47,10 @@ def comparison_run(name: str, run: tournament.Tournament) -> dict[str, object]:
         "maps": [{"id": map_id, "name": MAPS_BY_ID[map_id].name} for map_id in maps],
         "co": run.config.co,
         "rules": run.match_configuration.rules.model_dump(mode="json"),
-        "settings": run.play_settings.model_dump(mode="json"),
+        "settings": {
+            **run.play_settings.model_dump(mode="json"),
+            "thinking_label": tournament.thinking_label(run),
+        },
         "completed": sum(game.result is not None for game in run.games),
         "total": run.game_count,
         "podium": tournament.podium(run.series_standings()),
@@ -131,6 +134,7 @@ def snapshot(directory: Path, run: tournament.Tournament) -> dict[str, object]:
         "podium": tournament.podium(series),
         "initial_elo": tournament.INITIAL_ELO,
         "thinking": run.play_settings.thinking,
+        "thinking_label": tournament.thinking_label(run),
         "ai_mcp_profile": run.play_settings.ai_mcp_profile,
         "elo_history": [
             {"game_id": game_id, "ratings": ratings} for game_id, ratings in run.elo_history()

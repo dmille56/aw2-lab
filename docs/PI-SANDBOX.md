@@ -101,10 +101,10 @@ AW2_PI_LOCAL_BASE_URL=http://127.0.0.1:12082/v1 \
   --thinking off --no-browser
 ```
 
-With `--thinking` unset, the launcher keeps its `medium` default for hosted
-seats but downgrades to `off` with a warning when a sandboxed `local/MODEL`
-seat is present (see below); the example passes `--thinking off` explicitly
-so the intent is recorded without the warning.
+With `--thinking` unset, hosted seats keep the launcher `medium` default while
+each sandboxed `local/MODEL` seat records `off` on its own (see below); the
+example passes `--thinking off` explicitly so the intent is recorded for every
+seat without the per-seat warning.
 
 The relay forwards validated chat-completions requests to
 `AW2_PI_LOCAL_BASE_URL/chat/completions` and sends no Authorization header:
@@ -133,12 +133,23 @@ for every other local model. Structured content parts must declare a
 supported type: vLLM accepts type-less shorthands such as `{"image_url": ...}`
 as media and fetches them, so the relay refuses every untyped part instead of
 letting the server resolve media the relay never validated. Local models are declared non-reasoning, so an
-unset `--thinking` defaults to `off` with a warning for runs with a
-`local/MODEL` seat instead of recording a level Pi clamps to off, while an
-explicit non-`off` level is still rejected before the run starts. A mixed
-hosted/local run therefore plays every seat at `off`; recording an effective
-level per model would change the match and benchmark record shape, so the
-launcher keeps the single run-level value honest instead.
+unset `--thinking` records `off` for each `local/MODEL` seat with a warning
+while hosted seats keep the launcher default, instead of recording a level Pi
+clamps to off for the whole run; an explicit non-`off` level is still rejected
+before the run starts. A mixed hosted/local run therefore keeps its hosted
+seats at the launcher default. The match and benchmark records carry the
+effective level per seat (`HostSettings.seat_thinking` and the trial's
+`seat_thinking`), so each seat keeps its natural default instead of the
+launcher keeping a single run-level value honest. Resuming a play run keeps
+each saved per-seat level for seats whose model is unchanged; a replaced seat
+model re-resolves that seat, a seat that became a sandboxed local seat keeps
+the policy level (`off`), and an explicit `--thinking` still takes
+precedence.
+
+Recorded levels are requested levels, not guarantees: Pi clamps any model it
+declares non-reasoning, so a hosted model Pi's catalog marks non-reasoning
+runs at `off` even when the record shows another level. aw2-lab does not track
+Pi's per-model capabilities.
 
 `off` governs the recorded level, not the server. The relay sends no thinking
 control, so a model that reasons by default on its server keeps reasoning even

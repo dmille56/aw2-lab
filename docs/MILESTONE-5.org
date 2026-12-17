@@ -246,7 +246,7 @@ after the accepted scope was complete and is recorded in the
      by an actual Pi request. Treat that end-to-end path as unverified until
      such a probe exists.
 
-** TODO Support per-seat AI thinking levels
+** DONE Support per-seat AI thinking levels
    =--thinking= is a single run-level value applied to every seat, so an unset
    level downgrades a mixed hosted/local run to =off= even though the hosted
    seats could keep the launcher =medium= default. Record the effective
@@ -255,6 +255,21 @@ after the accepted scope was complete and is recorded in the
    above rejected; update =resolve_local_thinking= in
    [[file:../src/aw2_lab/pi_sandbox.py]], resume validation, tournament
    display, and [[file:PI-SANDBOX.md::*Local models][the Pi sandbox policy]].
+   - Closed (2026-12-16): =resolve_seat_thinking= resolves the effective
+     level per seat — an unset level records =off= for local seats while
+     hosted seats keep the launcher default, and an explicit non-=off= level
+     still fails before storage. The match record (=HostSettings.seat_thinking=)
+     and benchmark trials carry the effective levels, resume validation and
+     replay read them per seat, the tournament report keeps an unset level as
+     recorded, and a =per_seat_thinking= marker limits the derived
+     =thinking_label= to reports the current =create()= wrote so legacy
+     reports with an unset level stay unavailable. Live status and both
+     browser views show the per-seat resolution; play resume keeps the saved
+     per-seat levels for seats whose model is unchanged — a seat that became
+     a sandboxed local keeps the policy level — and an inherited run-level
+     value no longer rejects a resume whose seat became a sandboxed local.
+     The Pi sandbox policy documents the behavior. Covered by
+     ROM-independent unit tests; not verified against a live mGBA run.
 
 ** DONE Support provisioning save-dependent Versus maps safely
    Use the explicit isolated-save workflow in [[file:COLD-BOOT-RESEARCH.md::*Provision a save copy for a locked Versus map][the cold-boot guide]]. The recorder keeps the writable copy and requested-map verification reports progress/failure without changing the source save. A late write at map confirmation can load the requested map; automate and validate this safely before treating provisioning as complete.

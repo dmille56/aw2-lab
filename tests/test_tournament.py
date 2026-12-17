@@ -169,10 +169,10 @@ def test_unsandboxed_local_roster_keeps_the_medium_default():
 
 
 @pytest.mark.anyio
-async def test_execute_resolves_unset_thinking_for_a_sandboxed_local_report(tmp_path, monkeypatch):
-    # A saved sandboxed report can carry an unset level; execute must resolve
-    # it like the roster preflight instead of passing medium and failing games,
-    # and the report must record the effective level instead of staying null.
+async def test_execute_passes_an_unset_level_through_for_per_seat_resolution(tmp_path, monkeypatch):
+    # A saved sandboxed report can carry an unset level; execute passes it
+    # through so each game resolves its own per-seat effective levels, and the
+    # tournament report keeps the unset level instead of guessing one.
     bracket = tournament.Tournament.create(
         tournament.TournamentConfig(size=4, models=SANDBOXED_LOCAL_MODELS, seed=42),
         tournament.PlaySettings(sandbox_pi=True, thinking="off"),
@@ -190,205 +190,11 @@ async def test_execute_resolves_unset_thinking_for_a_sandboxed_local_report(tmp_
     monkeypatch.setattr(play, "run", launch)
     monkeypatch.setattr(play, "stop_on_signals", lambda _stop: nullcontext())
     await tournament.execute(SimpleNamespace(open_browser=False), tmp_path, bracket)
-    assert launch.await_args.args[0].thinking == "off"
-    assert bracket.play_settings.thinking == "off"
-
-
-def _resume_unset_thinking_bracket(monkeypatch, tmp_path, local_wins):
-    """A sandboxed size-8 report with an unset thinking level whose local
-    entrant has settled its group: it wins or loses all group games and the
-    rest draw, leaving one group open. Resume plays the next unscored game."""
-    local = "local/model-a"
-    models = (local,) + tuple(f"provider/model-{index}" for index in range(1, 8))
-    bracket = tournament.Tournament.create(
-        tournament.TournamentConfig(size=8, models=models, seed=42),
-        tournament.PlaySettings(sandbox_pi=True, thinking="off"),
-    )
-    bracket = bracket.model_copy(
-        update={"play_settings": bracket.play_settings.model_copy(update={"thinking": None})}
-    )
-    group = next(name for name, members in bracket.groups.items() if local in members)
-    for game in bracket.games:
-        if game.pairing != group:
-            continue
-        if game.slot_1 == local:
-            outcome = "slot_1" if local_wins else "slot_2"
-        elif game.slot_2 == local:
-            outcome = "slot_2" if local_wins else "slot_1"
-        else:
-            outcome = "draw"
-        game.result = tournament.GameResult(match_id=uuid4(), outcome=outcome)
-    game = next(candidate for candidate in bracket.games if candidate.result is None)
-    launch = AsyncMock()
-
-    async def run_one(directory, tournament, play_game, stop):
-        await play_game(game, directory / "trial", None, None, None, None, None)
-
-    monkeypatch.setattr(tournament, "run_tournament", run_one)
-    monkeypatch.setattr(play, "run", launch)
-    monkeypatch.setattr(play, "stop_on_signals", lambda _stop: nullcontext())
-    return bracket, launch
-
-
-@pytest.mark.anyio
-async def test_execute_keeps_the_hosted_default_once_a_local_entrant_is_eliminated(
-    tmp_path, monkeypatch
-):
-    # The local entrant lost its settled group and cannot reach the playoffs;
-    # the remaining seats are hosted-only, so the unset level keeps medium.
-    bracket, launch = _resume_unset_thinking_bracket(monkeypatch, tmp_path, local_wins=False)
-    await tournament.execute(SimpleNamespace(open_browser=False), tmp_path, bracket)
-    assert launch.await_args.args[0].thinking == "medium"
-    assert bracket.play_settings.thinking == "medium"
-
-
-@pytest.mark.anyio
-async def test_execute_resolves_off_when_a_settled_group_qualifier_is_local(tmp_path, monkeypatch):
-    # The local entrant won its settled group; playoff games are only
-    # scheduled once every game settles, so the unset level must account for
-    # the qualifier instead of failing the soon-to-be-scheduled local game.
-    bracket, launch = _resume_unset_thinking_bracket(monkeypatch, tmp_path, local_wins=True)
-    await tournament.execute(SimpleNamespace(open_browser=False), tmp_path, bracket)
-    assert launch.await_args.args[0].thinking == "off"
-    assert bracket.play_settings.thinking == "off"
-
-
-@pytest.mark.anyio
-async def test_execute_keeps_the_hosted_default_after_a_local_quarterfinal_loss(
-    tmp_path, monkeypatch
-):
-    # The local entrant qualified from a settled group but lost its
-    # quarterfinal series; quarterfinal losers have no further games, so the
-    # unset level must not keep them as an unresolved entrant.
-    local = "local/model-a"
-    models = (local,) + tuple(f"provider/model-{index}" for index in range(1, 16))
-    bracket = tournament.Tournament.create(
-        tournament.TournamentConfig(size=16, models=models, seed=42),
-        tournament.PlaySettings(sandbox_pi=True, thinking="off"),
-    )
-    bracket = bracket.model_copy(
-        update={"play_settings": bracket.play_settings.model_copy(update={"thinking": None})}
-    )
-    # Settle every group with the local entrant on top of its group.
-    group = next(name for name, members in bracket.groups.items() if local in members)
-    for game in bracket.games:
-        if game.pairing != group:
-            continue
-        if game.slot_1 == local:
-            outcome = "slot_1"
-        elif game.slot_2 == local:
-            outcome = "slot_2"
-        else:
-            outcome = "draw"
-        game.result = tournament.GameResult(match_id=uuid4(), outcome=outcome)
-    for game in bracket.games:
-        if game.result is None:
-            game.result = tournament.GameResult(match_id=uuid4(), outcome="draw")
-    bracket.advance()
-    # The local entrant loses its quarterfinal series.
-    quarterfinal = next(
-        game.pairing
-        for game in bracket.games
-        if game.result is None and local in (game.slot_1, game.slot_2)
-    )
-    for game in bracket.games:
-        if game.pairing != quarterfinal:
-            continue
-        if game.slot_1 == local:
-            outcome = "slot_2"
-        else:
-            outcome = "slot_1"
-        game.result = tournament.GameResult(match_id=uuid4(), outcome=outcome)
-    game = next(candidate for candidate in bracket.games if candidate.result is None)
-    launch = AsyncMock()
-
-    async def run_one(directory, tournament, play_game, stop):
-        await play_game(game, directory / "trial", None, None, None, None, None)
-
-    monkeypatch.setattr(tournament, "run_tournament", run_one)
-    monkeypatch.setattr(play, "run", launch)
-    monkeypatch.setattr(play, "stop_on_signals", lambda _stop: nullcontext())
-    await tournament.execute(SimpleNamespace(open_browser=False), tmp_path, bracket)
-    assert launch.await_args.args[0].thinking == "medium"
-    assert bracket.play_settings.thinking == "medium"
-
-
-@pytest.mark.anyio
-async def test_execute_excludes_an_eliminated_local_from_an_unsettled_group(tmp_path, monkeypatch):
-    # The local entrant lost every group match while another matchup in its
-    # group is still pending. It cannot overtake the top two, so it must stay
-    # out of the resume roster even though the group has not settled; the
-    # hosted-only seats keep the medium default instead of downgrading to off.
-    local = "local/model-a"
-    models = (local,) + tuple(f"provider/model-{index}" for index in range(1, 8))
-    bracket = tournament.Tournament.create(
-        tournament.TournamentConfig(size=8, models=models, seed=42),
-        tournament.PlaySettings(sandbox_pi=True, thinking="off"),
-    )
-    bracket = bracket.model_copy(
-        update={"play_settings": bracket.play_settings.model_copy(update={"thinking": None})}
-    )
-    group = next(name for name, members in bracket.groups.items() if local in members)
-    rivals = [model for model in bracket.groups[group] if model != local]
-    open_pair = frozenset(rivals[:2])
-    for game in bracket.games:
-        if game.pairing != group:
-            continue
-        if {game.slot_1, game.slot_2} == open_pair:
-            continue  # leave one hosted matchup pending so the group stays open
-        if local in (game.slot_1, game.slot_2):
-            outcome = "slot_2" if game.slot_1 == local else "slot_1"  # the local loses
-        else:
-            outcome = "draw"
-        game.result = tournament.GameResult(match_id=uuid4(), outcome=outcome)
-    standings = bracket.group_standings()[group]
-    local_row = next(row for row in standings if row.model == local)
-    assert all(row.points > local_row.points for row in standings if row.model != local)
-    game = next(candidate for candidate in bracket.games if candidate.result is None)
-    launch = AsyncMock()
-
-    async def run_one(directory, tournament, play_game, stop):
-        await play_game(game, directory / "trial", None, None, None, None, None)
-
-    monkeypatch.setattr(tournament, "run_tournament", run_one)
-    monkeypatch.setattr(play, "run", launch)
-    monkeypatch.setattr(play, "stop_on_signals", lambda _stop: nullcontext())
-    await tournament.execute(SimpleNamespace(open_browser=False), tmp_path, bracket)
-    assert launch.await_args.args[0].thinking == "medium"
-    assert bracket.play_settings.thinking == "medium"
-
-
-@pytest.mark.anyio
-async def test_execute_keeps_an_unset_level_when_earlier_attempts_exist(tmp_path, monkeypatch):
-    # A saved report with earlier attempts has an unknown level for those
-    # games. Resuming still resolves a level for the games about to run, but
-    # the tournament-wide value must stay unset rather than be overwritten
-    # with the level chosen for the remaining entrants.
-    bracket = tournament.Tournament.create(
-        tournament.TournamentConfig(size=4, models=SANDBOXED_LOCAL_MODELS, seed=42),
-        tournament.PlaySettings(sandbox_pi=True, thinking="off"),
-    )
-    bracket = bracket.model_copy(
-        update={"play_settings": bracket.play_settings.model_copy(update={"thinking": None})}
-    )
-    bracket.games[0].attempts.append(tournament.Attempt(directory="earlier"))
-    game = next(candidate for candidate in bracket.games if candidate.result is None)
-    launch = AsyncMock()
-
-    async def run_one(directory, tournament, play_game, stop):
-        await play_game(game, directory / "trial", None, None, None, None, None)
-
-    monkeypatch.setattr(tournament, "run_tournament", run_one)
-    monkeypatch.setattr(play, "run", launch)
-    monkeypatch.setattr(play, "stop_on_signals", lambda _stop: nullcontext())
-    await tournament.execute(SimpleNamespace(open_browser=False), tmp_path, bracket)
-    assert launch.await_args.args[0].thinking == "off"
+    assert launch.await_args.args[0].thinking is None
     assert bracket.play_settings.thinking is None
 
 
-def test_run_defaults_sandboxed_local_thinking_off_with_a_warning(
-    tmp_path, monkeypatch, capsys, caplog
-):
+def test_run_announces_per_seat_thinking_for_an_unset_level(tmp_path, monkeypatch, capsys, caplog):
     config = tmp_path / "tournament.toml"
     config.write_text(
         "size = 4\n"
@@ -404,11 +210,85 @@ def test_run_defaults_sandboxed_local_thinking_off_with_a_warning(
     ):
         tournament.main(["run", str(config), "--run-dir", str(run_dir), "--sandbox-pi"])
     assert exit_info.value.code == 1
-    # The implicit thinking default no longer rejects the roster; the run stops
-    # at the operator local-server check, and the downgrade was announced.
+    # The implicit thinking default no longer downgrades the roster to off;
+    # local seats record off on their own while hosted seats keep the launcher
+    # default. The run still stops at the operator local-server check.
     assert "AW2_PI_LOCAL_BASE_URL" in capsys.readouterr().err
-    assert "thinking defaults to off" in caplog.text
+    assert "record thinking off" in caplog.text
     assert not run_dir.exists()
+
+
+def test_thinking_label_describes_the_per_seat_policy():
+    # A uniform roster resolves to one level, labelled like an explicit run:
+    # hosted-only keeps the launcher default, local-only records off.
+    hosted = event(sandbox_pi=True, thinking=None)
+    assert tournament.thinking_label(hosted) == tournament.DEFAULT_THINKING
+    # The saved run-level setting stays unset; the label is display-only.
+    assert hosted.play_settings.thinking is None
+    local_only = tournament.Tournament.create(
+        tournament.TournamentConfig(
+            size=4, models=("local/a", "local/b", "local/c", "local/d"), seed=42
+        ),
+        tournament.PlaySettings(sandbox_pi=True),
+    )
+    assert tournament.thinking_label(local_only) == "off"
+    mixed = tournament.Tournament.create(
+        tournament.TournamentConfig(
+            size=4,
+            models=("local/a", "openai/b", "openai/c", "openai/d"),
+            seed=42,
+        ),
+        tournament.PlaySettings(sandbox_pi=True),
+    )
+    assert tournament.thinking_label(mixed) == "per seat (hosted default, local off)"
+    assert tournament.thinking_label(event(thinking="off")) == "off"
+    # Legacy or manually edited reports keep claiming Unavailable rather than
+    # inventing a level the saved report never recorded.
+    legacy = event().model_copy(update={"play_settings": tournament.PlaySettings(thinking=None)})
+    assert tournament.thinking_label(legacy) is None
+
+
+def test_create_marks_sandboxed_reports_resolved_per_seat():
+    # A sandboxed unset report keeps the level unset and carries the marker
+    # that lets the view label the per-seat policy.
+    sandboxed = event(sandbox_pi=True, thinking=None)
+    assert sandboxed.play_settings.thinking is None
+    assert sandboxed.play_settings.per_seat_thinking is True
+    # A non-sandboxed unset report records the launcher default, unmarked.
+    hosted = event()
+    assert hosted.play_settings.thinking == tournament.DEFAULT_THINKING
+    assert hosted.play_settings.per_seat_thinking is False
+    # Explicit levels stay untouched for every roster.
+    explicit = event(sandbox_pi=True, thinking="off")
+    assert explicit.play_settings.thinking == "off"
+    assert explicit.play_settings.per_seat_thinking is False
+
+
+def test_thinking_label_stays_unavailable_for_legacy_sandboxed_reports():
+    # A sandboxed report whose unset level predates per-seat resolution has an
+    # unknown history; only reports the current create() marks get the label.
+    legacy = event(sandbox_pi=True, thinking=None).model_copy(
+        update={"play_settings": tournament.PlaySettings(sandbox_pi=True, thinking=None)}
+    )
+    assert legacy.play_settings.thinking is None
+    assert legacy.play_settings.per_seat_thinking is False
+    assert tournament.thinking_label(legacy) is None
+
+
+def test_write_report_omits_the_per_seat_marker_when_unset(tmp_path):
+    # Earlier releases reject unknown PlaySettings fields, so a report only
+    # carries the marker when it is set; explicit-level reports stay readable
+    # by those releases.
+    bracket = event(thinking="high")
+    tournament.write_report(tmp_path, bracket)
+    saved = json.loads((tmp_path / tournament.REPORT_NAME).read_text())
+    assert "per_seat_thinking" not in saved["play_settings"]
+
+    sandboxed = event(sandbox_pi=True, thinking=None)
+    tournament.write_report(tmp_path, sandboxed)
+    saved = json.loads((tmp_path / tournament.REPORT_NAME).read_text())
+    assert saved["play_settings"]["per_seat_thinking"] is True
+    assert tournament.read_report(tmp_path).play_settings.per_seat_thinking is True
 
 
 def test_run_still_rejects_explicit_thinking_for_sandboxed_local_seats(
@@ -594,71 +474,6 @@ def test_group_head_to_head_breaks_tie_before_draw_order():
         ],
     )
     assert [(row.model, row.points) for row in rows] == [(a, 6), (b, 6), (d, 3), (c, 3)]
-
-
-def tiebreak_group(dominant, mid1, mid2, tied):
-    """Games for the reviewer's group: the dominant seed wins everything, the
-    tied entrant draws its two matches against the middle seeds, and the middle
-    seeds still have a game between them. The tied entrant sits on the same
-    points as the middle seeds but can only be seated by the seed tiebreak."""
-
-    def game(first, second, outcome=None):
-        item = tournament.Game(id=f"{first}>{second}", pairing="A", slot_1=first, slot_2=second)
-        if outcome is not None:
-            score(item, outcome)
-        return item
-
-    return [
-        game(dominant, mid1, "slot_1"),
-        game(dominant, mid2, "slot_1"),
-        game(dominant, tied, "slot_1"),
-        game(tied, mid1, "draw"),
-        game(tied, mid2, "draw"),
-        game(mid1, mid2),  # pending: the only undecided matchup
-    ]
-
-
-def test_can_still_qualify_drops_a_tied_entrant_that_loses_the_seed_tiebreak():
-    # A decisive result for the middle seeds lifts one above the tied entrant;
-    # a draw leaves it tied, where the seed tiebreak (it is seeded last) puts it
-    # out of the top two. No remaining outcome seats it, so it must be dropped
-    # from the resume roster even though its group is still open.
-    dominant, mid1, mid2, tied = MODELS[:4]
-    games = tiebreak_group(dominant, mid1, mid2, tied)
-    candidates = tournament._can_still_qualify((dominant, mid1, mid2, tied), games, 2)
-    assert candidates == {dominant, mid1, mid2}
-
-
-def test_can_still_qualify_keeps_a_tied_entrant_that_wins_the_seed_tiebreak():
-    # The same group with the tied entrant seeded first: the pending draw can
-    # seat it in the top two, so it must stay in the resume roster rather than
-    # be dropped by a points-only check.
-    tied, dominant, mid1, mid2 = MODELS[:4]
-    games = tiebreak_group(dominant, mid1, mid2, tied)
-    candidates = tournament._can_still_qualify((tied, dominant, mid1, mid2), games, 2)
-    assert candidates == {tied, dominant, mid1, mid2}
-
-
-def test_unresolved_entrants_drops_a_tied_entrant_that_loses_the_seed_tiebreak():
-    # End-to-end version in a two-group bracket (top two advance): the last
-    # seed of one group can never be seated once its own games are scored, so
-    # it stays out of the resume roster while the group is still open.
-    bracket = event(size=8)
-    group, members = next(iter(bracket.groups.items()))
-    dominant, mid1, mid2, tied = members
-    for game in bracket.games:
-        if game.pairing != group:
-            continue
-        pair = {game.slot_1, game.slot_2}
-        if pair == {mid1, mid2}:
-            continue  # leave the middle matchup pending so the group stays open
-        if dominant in pair:
-            score(game, "slot_1" if game.slot_1 == dominant else "slot_2")
-        else:
-            score(game, "draw")  # the tied entrant drew its other two matches
-    entrants = tournament.unresolved_entrants(bracket)
-    assert tied not in entrants
-    assert dominant in entrants
 
 
 def test_elo_uses_raw_game_outcomes_and_both_pre_game_ratings():

@@ -526,7 +526,7 @@ async def test_startup_failure_stops_owned_server_and_keeps_private_state(tmp_pa
 
 
 @pytest.mark.anyio
-async def test_sandboxed_local_seat_defaults_thinking_off_and_rejects_explicit_levels(
+async def test_sandboxed_local_seat_records_per_seat_thinking_off_and_rejects_explicit_levels(
     tmp_path, monkeypatch, caplog
 ):
     rom, assets = tmp_path / "rom.gba", tmp_path / "assets"
@@ -564,9 +564,12 @@ async def test_sandboxed_local_seat_defaults_thinking_off_and_rejects_explicit_l
     with caplog.at_level("WARNING", logger="aw2_lab.pi_sandbox"):
         await play.run(args, stop=asyncio.Event())
     options = serve.await_args.args[0]
-    assert options.thinking == "off"
+    # The unset level stays as requested; the effective per-seat level records
+    # off for the local seat and is announced with a warning.
+    assert options.thinking is None
+    assert serve.await_args.kwargs["seat_thinking"] == {PlayerSlot.SLOT_2: "off"}
     assert serve.await_args.kwargs["sandbox"] is not None
-    assert "thinking defaults to off" in caplog.text
+    assert "record thinking off" in caplog.text
 
     # An explicit non-off level still fails loudly before any storage happens.
     explicit = play.parser().parse_args(

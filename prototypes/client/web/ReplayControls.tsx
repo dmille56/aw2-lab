@@ -82,8 +82,12 @@ export function ReplayAIUsagePanel({
                 )}
               </div>
             )}
+            {/* The level describes the newest launch; a resumed run may
+                have replaced the seat's model or thinking setting. */}
             <p className="replay-ai-cost">
-              <span className="replay-ai-label">Thinking level</span>
+              <span className="replay-ai-label">
+                Thinking level (latest launch)
+              </span>
               <strong>{player.thinking ?? "Unavailable"}</strong>
             </p>
             {player.estimated_cost && (

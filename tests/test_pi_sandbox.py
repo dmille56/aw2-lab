@@ -34,7 +34,7 @@ from aw2_lab.pi_sandbox import (
     local_token_limits,
     local_vision_models,
     relay_app,
-    resolve_local_thinking,
+    resolve_seat_thinking,
     sandbox_model,
     sandbox_model_config,
     sandbox_relay,
@@ -277,26 +277,41 @@ def test_local_thinking_rejected_for_sandbox_seats():
         validate_local_thinking(["openai/model", "local/model"], "medium")
 
 
-def test_resolver_defaults_unset_thinking_off_for_local_seats(caplog):
-    # An unset level with a sandboxed local seat downgrades to off with a
-    # warning instead of failing the run or recording a clamped-away level.
+def test_seat_resolver_defaults_local_seats_off_and_hosted_seats_to_the_launcher_default(caplog):
+    # An unset level with sandboxed local seats records off for those seats
+    # while the hosted seats beside them keep the medium default.
     with caplog.at_level("WARNING", logger="aw2_lab.pi_sandbox"):
-        assert resolve_local_thinking(["local/model"], None) == "off"
-    assert "thinking defaults to off" in caplog.text
-
-
-def test_resolver_keeps_launcher_default_without_a_local_seat(caplog):
+        assert resolve_seat_thinking({"slot_1": "local/model", "slot_2": "openai/model"}, None) == {
+            "slot_1": "off",
+            "slot_2": "medium",
+        }
+    assert "record thinking off" in caplog.text
     with caplog.at_level("WARNING", logger="aw2_lab.pi_sandbox"):
-        assert resolve_local_thinking(["openai/model", "openai-codex/model"], None) == "medium"
-        assert resolve_local_thinking([], None) == "medium"
-    assert caplog.text == ""
+        assert resolve_seat_thinking({"slot_1": "local/model"}, None) == {"slot_1": "off"}
+        assert resolve_seat_thinking({"slot_1": "openai/model"}, None) == {"slot_1": "medium"}
+        assert resolve_seat_thinking({}, None) == {}
+    assert caplog.text.count("record thinking off") == 2
 
 
-def test_resolver_passes_explicit_levels_through_and_keeps_conflicts_loud():
-    assert resolve_local_thinking(["local/model"], "off") == "off"
-    assert resolve_local_thinking(["openai/model"], "high") == "high"
+def test_seat_resolver_passes_explicit_levels_through_and_keeps_conflicts_loud():
+    assert resolve_seat_thinking({"slot_1": "local/model"}, "off") == {"slot_1": "off"}
+    assert resolve_seat_thinking({"slot_1": "openai/model"}, "high") == {"slot_1": "high"}
     with pytest.raises(ValueError, match="--thinking off"):
-        resolve_local_thinking(["local/model", "openai/model"], "medium")
+        resolve_seat_thinking({"slot_1": "local/model", "slot_2": "openai/model"}, "medium")
+
+
+def test_seat_resolver_lets_inherited_levels_resolve_past_local_seats(caplog):
+    # An inherited level is a saved run setting, not a request on this
+    # invocation: local seats still record off while the other seats keep
+    # the inherited level instead of failing like an explicit conflict.
+    with caplog.at_level("WARNING", logger="aw2_lab.pi_sandbox"):
+        assert resolve_seat_thinking(
+            {"slot_1": "local/model", "slot_2": "openai/model"}, "high", inherited=True
+        ) == {"slot_1": "off", "slot_2": "high"}
+    assert "record thinking off" in caplog.text
+    # Explicit invocations keep the loud conflict.
+    with pytest.raises(ValueError, match="--thinking off"):
+        resolve_seat_thinking({"slot_1": "local/model", "slot_2": "openai/model"}, "high")
 
 
 @pytest.mark.anyio

@@ -41,7 +41,10 @@ def test_comparison_reads_two_reports_and_preserves_missing_data(tmp_path):
         )
     )
     tournament.write_report(first, run)
-    other = event()
+    # A sandboxed run with an unset level keeps the saved setting unset but
+    # displays the resolved level its uniform roster launches at instead of
+    # "Unavailable".
+    other = event(sandbox_pi=True, thinking=None)
     other.config.seed = 9223372036854775807
     other.status = "paused"
     tournament.write_report(second, other)
@@ -52,6 +55,9 @@ def test_comparison_reads_two_reports_and_preserves_missing_data(tmp_path):
         left, right = client.get("/tournament/snapshot", headers=HEADERS).json()["comparison"]
         assert left["name"] == "first" and right["name"] == "second"
         assert left["settings"]["thinking"] == "high"
+        assert left["settings"]["thinking_label"] == "high"
+        assert right["settings"]["thinking"] is None
+        assert right["settings"]["thinking_label"] == tournament.DEFAULT_THINKING
         assert left["settings"]["ai_mcp_profile"] == "compact"
         assert left["runtime"] == 90 and left["cost"]["usd"] == "0.025"
         assert left["games"][0]["winner"] == game.slot_2
@@ -173,6 +179,7 @@ def test_dashboard_refreshes_and_opens_an_attempt_replay(memory, tmp_path, monke
         assert report["games"][0]["map_id"] == "sabre_range"
         assert report["initial_elo"] == 1500
         assert report["thinking"] == "medium"
+        assert report["thinking_label"] == "medium"
         assert report["ai_mcp_profile"] == "compact"
         assert len(report["runtime"]["attempts"]) == 2
         assert len(report["elo_history"]) == 10
