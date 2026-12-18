@@ -108,7 +108,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .power-activation-overlay {
-    animation: power-overlay 1.8s ease-out both;
+    animation: power-overlay 6s ease-out both;
   }
 
   .power-activation-banner {
@@ -122,8 +122,9 @@
     opacity: 0;
   }
 
-  12%,
-  82% {
+  /* ~250ms fades at the 6s total duration keep the banner legible longer. */
+  4%,
+  96% {
     opacity: 1;
   }
 }

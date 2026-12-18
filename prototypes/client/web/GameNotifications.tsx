@@ -225,7 +225,8 @@ export function GameNotifications({
 
   useEffect(() => {
     if (!powerBanner.length) return;
-    const timeout = window.setTimeout(() => setPowerBanner([]), 1800);
+    // Keep in sync with the power-overlay animation duration in GameNotifications.css.
+    const timeout = window.setTimeout(() => setPowerBanner([]), 6000);
     return () => window.clearTimeout(timeout);
   }, [powerBanner]);
 

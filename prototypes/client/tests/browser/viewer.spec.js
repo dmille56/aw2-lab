@@ -2424,70 +2424,72 @@ test("announces a new own turn without stealing focus or repeating on refresh/re
   await expect(page.locator(".toast-turn")).toHaveCount(0);
 });
 
-test("announces committed powers and keeps each player's active power visible", async ({
-  page,
-  request,
-}) => {
-  const state = structuredClone(fixture);
-  const battle = state.observation.game_state.battle.value;
-  await page.route("**/state", (route) => route.fulfill({ json: state }));
-  await connect(page);
-  const toast = page.locator(".toast-power");
-  const overlay = page.locator(".power-activation-overlay");
-  const badge = (slot) =>
-    page.locator(`.hud-player.player-${slot} .hud-active-power`);
-  const advance = async () => {
+test(
+  "announces committed powers and keeps each player's active power visible",
+  async ({ page, request }) => {
+    const state = structuredClone(fixture);
+    const battle = state.observation.game_state.battle.value;
+    await page.route("**/state", (route) => route.fulfill({ json: state }));
+    await connect(page);
+    const toast = page.locator(".toast-power");
+    const overlay = page.locator(".power-activation-overlay");
+    const badge = (slot) =>
+      page.locator(`.hud-player.player-${slot} .hud-active-power`);
+    const advance = async () => {
+      state.observation.revision = ++state.summary.revision;
+      await request.post("/__test/advance");
+    };
+    const tile = page.locator('#board [data-x="0"][data-y="0"]');
+    await tile.focus();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    battle.players[0].active_power = 1;
+    await advance();
+    await expect(toast).toHaveText(/CO Power activated.*Andy · Player 1/);
+    await expect(overlay).toHaveCSS("animation-name", "power-overlay");
+    await expect(overlay).toHaveCSS("pointer-events", "none");
+    await expect(tile).toBeFocused();
+    // The overlay stays for the full power-overlay animation before clearing.
+    await expect(overlay).toHaveCount(0, { timeout: 9_000 });
+    await expect(badge(1)).toContainText("CO Power active");
+    await page
+      .getByRole("button", { name: "Dismiss CO Power activated" })
+      .click();
+    battle.players[0].funds = 12345;
     state.observation.revision = ++state.summary.revision;
-    await request.post("/__test/advance");
-  };
-  const tile = page.locator('#board [data-x="0"][data-y="0"]');
-  await tile.focus();
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  battle.players[0].active_power = 1;
-  await advance();
-  await expect(toast).toHaveText(/CO Power activated.*Andy · Player 1/);
-  await expect(overlay).toHaveCSS("animation-name", "power-overlay");
-  await expect(overlay).toHaveCSS("pointer-events", "none");
-  await expect(tile).toBeFocused();
-  await expect(overlay).toHaveCount(0);
-  await expect(badge(1)).toContainText("CO Power active");
-  await page
-    .getByRole("button", { name: "Dismiss CO Power activated" })
-    .click();
-  battle.players[0].funds = 12345;
-  state.observation.revision = ++state.summary.revision;
-  await page.locator("#refresh").click();
-  await expect(page.locator(".hud-player.player-1 .hud-funds")).toContainText(
-    "12,345",
-  );
-  await expect(toast).toHaveCount(0);
+    await page.locator("#refresh").click();
+    await expect(page.locator(".hud-player.player-1 .hud-funds")).toContainText(
+      "12,345",
+    );
+    await expect(toast).toHaveCount(0);
 
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  battle.active_player_slot = 2;
-  battle.players[1].active_power = 2;
-  await advance();
-  await expect(toast).toHaveCount(1);
-  await expect(toast).toHaveText(/Super Power activated.*Max · Player 2/);
-  await expect(overlay).toHaveCSS("animation-name", "none");
-  await expect(overlay.locator(".power-activation-banner")).toHaveCSS(
-    "animation-name",
-    "none",
-  );
-  await expect(badge(1)).toContainText("CO Power active");
-  await expect(badge(2)).toContainText("Super Power active");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    battle.active_player_slot = 2;
+    battle.players[1].active_power = 2;
+    await advance();
+    await expect(toast).toHaveCount(1);
+    await expect(toast).toHaveText(/Super Power activated.*Max · Player 2/);
+    await expect(overlay).toHaveCSS("animation-name", "none");
+    await expect(overlay.locator(".power-activation-banner")).toHaveCSS(
+      "animation-name",
+      "none",
+    );
+    await expect(badge(1)).toContainText("CO Power active");
+    await expect(badge(2)).toContainText("Super Power active");
 
-  battle.players[0].active_power = 0;
-  await advance();
-  await expect(badge(1)).toHaveCount(0);
-  await expect(badge(2)).toBeVisible();
-  await page.locator("#disconnect").click();
-  // Reconnecting with a power already active restores the badge without a toast.
-  battle.active_player_slot = 1;
-  await connect(page);
-  await expect(badge(2)).toBeVisible();
-  await expect(toast).toHaveCount(0);
-  await expect(overlay).toHaveCount(0);
-});
+    battle.players[0].active_power = 0;
+    await advance();
+    await expect(badge(1)).toHaveCount(0);
+    await expect(badge(2)).toBeVisible();
+    await page.locator("#disconnect").click();
+    // Reconnecting with a power already active restores the badge without a toast.
+    battle.active_player_slot = 1;
+    await connect(page);
+    await expect(badge(2)).toBeVisible();
+    await expect(toast).toHaveCount(0);
+    await expect(overlay).toHaveCount(0);
+  },
+  { timeout: 30_000 },
+);
 
 for (const health of [100, 51, 1])
   test(`shows only the health number in the tile badge at health ${health}`, async ({
