@@ -13,6 +13,7 @@ from aw2_lab.match_observation import (
     IdentityStatus,
     MatchObservation,
     MatchObservationTracker,
+    TurnIdentitySampler,
 )
 from aw2_lab.state_model import ValueStatus
 from aw2_lab.ui_state import MenuFamily, MenuItem
@@ -56,11 +57,15 @@ class EndTurnActionExecutor:
         selected = await self.navigator.navigate_menu(MenuItem.END, opened_menu=opened)
         if any(player.control_type == 2 for player in battle.players):
             # Computer seats resolve their AI turns automatically; animation-heavy
-            # CPU turns need the extended resolution budget.
+            # CPU turns need the extended resolution budget. Sampling intermediate
+            # states and the raw unit table of their shared RAM frame inside
+            # blocked combat phases keeps unit identities correct when a destroyed
+            # slot is reused by a same-type rebuild inside the uncommitted window.
             final_state = await self.navigator.confirm_end_turn(
                 selected_menu=selected,
                 frame_budget=self.navigator.limits.cpu_resolution_frame_budget,
                 wall_timeout=self.navigator.limits.cpu_wall_timeout,
+                identity_sampler=TurnIdentitySampler(self.tracker),
             )
         else:
             final_state = await self.navigator.confirm_end_turn(selected_menu=selected)

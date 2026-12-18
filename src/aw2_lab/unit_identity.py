@@ -169,6 +169,16 @@ class UnitIdentityTracker:
     battle snapshot. An observed empty slot followed by a unit is a new lifetime.
     A type change in an occupied slot also starts a new lifetime. Movement and other
     mutable fields do not affect identity.
+
+    A destroyed unit replaced by a same-type unit in the same slot between two
+    reconciled snapshots is indistinguishable from an unchanged lifetime, so a
+    controller resolving several actions in one uncommitted window (computer seats
+    during automatic turns) may reconcile additional mid-turn observations through
+    ``MatchObservationTracker.observe_intermediate`` and
+    ``MatchObservationTracker.observe_observations``. The probe covers blocked
+    combat phases whose live decoding stays unpublished. Observing the emptied
+    slot before the rebuild rotates the lifetime correctly; a probe with an
+    unvalidated table reports no information and never tombstones an identity.
     """
 
     def __init__(self, metadata: UnitIdentityMetadata | None = None) -> None:

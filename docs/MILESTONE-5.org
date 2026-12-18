@@ -356,23 +356,32 @@ after the accepted scope was complete and is recorded in the
     - [X] Verify gameplay and turn handoffs with live headless and windowed
       mGBA.
 
-*** TODO Strengthen unit identity across automatic turns
-    =UnitIdentityTracker.reconcile()= retains a unit's identity when the
-    same RAM slot was active with the same unit type at the previous
-    reconciled boundary, and =MatchObservationTracker.commit_boundary=
-    reconciles only at validated boundaries. A unit destroyed and replaced
-    by a same-type unit in the same slot between two boundaries is
-    therefore attributed the destroyed unit's identity, because the
-    intermediate empty slot is never observed. This boundary-reconciliation
-    limit predates the computer-seat feature and also affects human turns;
-    native computer seats widen the exposure because automatic CPU turns
-    resolve inside =confirm_end_turn= without an intermediate boundary
-    commit. The triggering scenario (same-type replacement in the exact
-    freed slot within one window) is unverified against mGBA, so treat it
-    as low priority and separate from the computer-seat work.
-    - [ ] Confirm or deny the scenario in live mGBA: destroy a unit and
+*** DONE Strengthen unit identity across automatic turns
+    Automatic resolution windows now fold intermediate observations into the
+    identity ledger. =confirm_end_turn= and =confirm_yield= offer every polled
+    state to a =TurnIdentitySampler= while computer seats resolve: validated
+    player-turn snapshots fold in through =MatchObservationTracker.observe_intermediate=,
+    and blocked combat phases, whose live battle decoding stays unpublished,
+    fold in through identity observations derived from the raw unit table of
+    the same RAM snapshot captured for the polled state (=decode_identity_
+    observations=) and accepted only when lifecycle, geometry, players, and
+    units validate strictly. Sharing one capture per poll keeps the state and
+    the probe on a single verified frame and avoids recapturing RAM or
+    re-hashing the ROM for every poll. A probe with an unvalidated table
+    reports no information and never tombstones an identity, and sampling
+    never publishes an observation or advances a revision. Confirmed the
+    scenario in live mGBA (=tests/test_computer_seat_identity_live_acceptance.py=):
+    six end turns on =four_corners= with three computer seats observed four
+    unit destructions inside uncommitted windows, including two same-type
+    rebuilds into a freed slot, and both committed boundaries rotated the
+    replacement's lifetime. The boundary-reconciliation limit for single-action
+    human commands remains by design; only automatic windows resolve enough
+    actions between commits to need intermediate sampling.
+    - [X] Confirm or deny the scenario in live mGBA: destroy a unit and
       rebuild the same type so the freed slot is reused within one turn.
-    - [ ] If confirmed, track unit lifetimes during automatic turns with
+      Confirmed: two same-type rebuilds occurred inside one resolution
+      window during the live run.
+    - [X] If confirmed, track unit lifetimes during automatic turns with
       intermediate observations, or invalidate identities whose continuity
       cannot be established, in =src/aw2_lab/unit_identity.py=.
 

@@ -22,7 +22,11 @@ from aw2_lab.match_contract import (
     PlayerSlot,
     SurrenderAction,
 )
-from aw2_lab.match_observation import IdentityStatus, MatchObservationTracker
+from aw2_lab.match_observation import (
+    IdentityStatus,
+    MatchObservationTracker,
+    TurnIdentitySampler,
+)
 from aw2_lab.state_decoder import decode_snapshot
 from aw2_lab.state_model import ObservedValue, ValueStatus
 from aw2_lab.surrender_executor import SurrenderActionExecutor
@@ -87,6 +91,7 @@ def test_end_turn_verifies_next_player_and_new_day(
 
     class FakeNavigator:
         calls: list[object]
+        bridge = None
 
         def __init__(self) -> None:
             self.calls = []
@@ -102,7 +107,9 @@ def test_end_turn_verifies_next_player_and_new_day(
             self.calls.append(("navigate", item))
             return initial.game_state
 
-        async def confirm_end_turn(self, *, selected_menu, frame_budget=None, wall_timeout=None):
+        async def confirm_end_turn(
+            self, *, selected_menu, frame_budget=None, wall_timeout=None, identity_sampler=None
+        ):
             assert selected_menu is initial.game_state
             self.calls.append(("confirm", frame_budget, wall_timeout))
             return final_state
@@ -131,6 +138,87 @@ def test_end_turn_verifies_next_player_and_new_day(
     assert (result.active_player_slot, result.day) == (next_slot, next_day)
 
 
+@pytest.mark.parametrize("sample_intermediates", [False, True])
+def test_end_turn_cpu_window_rotates_same_type_slot_reuse(memory, sample_intermediates) -> None:
+    # Within one uncommitted CPU resolution window a unit is destroyed and a
+    # same-type unit is rebuilt in the freed slot. Sampling intermediate states
+    # lets the ledger observe the empty slot and rotate the lifetime; without
+    # sampling the replacement keeps the destroyed unit's stale identity.
+    tracker = MatchObservationTracker(uuid4())
+    initial = tracker.commit_boundary(decode_snapshot(snapshot(memory)))
+    battle = initial.game_state.battle.value
+    assert battle is not None
+    target = next(unit for unit in battle.units if unit.army_slot == 1)
+    original_id = next(
+        item.identity_id for item in initial.unit_identities if item.reference == target.reference
+    )
+    next_slot = 2 if battle.active_player_slot == 1 else 1
+    next_day = battle.day + (1 if battle.active_player_slot == 2 else 0)
+    next_battle = replace(
+        battle,
+        active_player_slot=next_slot,
+        day=next_day,
+        units=tuple(
+            replace(unit, used_this_turn=False) if unit.army_slot == next_slot else unit
+            for unit in battle.units
+        ),
+    )
+    final_state = _map_boundary(initial.game_state, initial.game_state.frame + 3, next_battle)
+
+    class FakeNavigator:
+        limits = NavigationLimits()
+        bridge = None
+
+        async def open_command_menu(self, *, settle_first):
+            return initial.game_state
+
+        async def navigate_menu(self, item, *, opened_menu):
+            return initial.game_state
+
+        async def confirm_end_turn(
+            self, *, selected_menu, frame_budget=None, wall_timeout=None, identity_sampler=None
+        ):
+            # The executor wires a sampler that folds validated snapshots into the
+            # tracker and probes the raw unit table for blocked combat phases.
+            assert isinstance(identity_sampler, TurnIdentitySampler)
+            assert identity_sampler.tracker is tracker
+            if sample_intermediates:
+                destroyed = replace(
+                    battle, units=tuple(unit for unit in battle.units if unit is not target)
+                )
+                rebuilt = replace(target, used_this_turn=True)
+                reused = replace(battle, units=(*destroyed.units, rebuilt))
+                # The sampler folds validated player-turn snapshots; the blocked-phase
+                # probe rides on the snapshot captured for the same polled frame.
+                assert await identity_sampler(
+                    _map_boundary(initial.game_state, initial.game_state.frame + 1, destroyed),
+                    None,
+                )
+                assert await identity_sampler(
+                    _map_boundary(initial.game_state, initial.game_state.frame + 2, reused),
+                    None,
+                )
+            return final_state
+
+    outcome = asyncio.run(
+        EndTurnActionExecutor(cast(ActionNavigator, FakeNavigator()), tracker).execute(
+            _request(tracker.match_id, EndTurnAction()), initial
+        )
+    )
+    assert outcome.lifecycle is MatchLifecycle.PLAYABLE
+    result = outcome.observation.game_state.battle.value
+    assert result is not None
+    replacement_id = next(
+        item.identity_id
+        for item in outcome.observation.unit_identities
+        if item.reference == target.reference
+    )
+    if sample_intermediates:
+        assert replacement_id != original_id
+    else:
+        assert replacement_id == original_id
+
+
 def test_end_turn_accepts_same_player_next_day_boundary(memory) -> None:
     # With the other seats computer-controlled, AW2 can wrap the turn back to
     # the same human player on the next day.
@@ -147,6 +235,7 @@ def test_end_turn_accepts_same_player_next_day_boundary(memory) -> None:
 
     class FakeNavigator:
         calls: list[object]
+        bridge = None
 
         def __init__(self) -> None:
             self.calls = []
@@ -160,7 +249,9 @@ def test_end_turn_accepts_same_player_next_day_boundary(memory) -> None:
             self.calls.append(("navigate", item))
             return initial.game_state
 
-        async def confirm_end_turn(self, *, selected_menu, frame_budget=None, wall_timeout=None):
+        async def confirm_end_turn(
+            self, *, selected_menu, frame_budget=None, wall_timeout=None, identity_sampler=None
+        ):
             return final_state
 
     outcome = asyncio.run(
@@ -205,6 +296,7 @@ def test_surrender_commits_terminal_result_without_live_battle(memory) -> None:
 
     class FakeNavigator:
         calls: list[object]
+        bridge = None
 
         def __init__(self) -> None:
             self.calls = []
@@ -219,7 +311,9 @@ def test_surrender_commits_terminal_result_without_live_battle(memory) -> None:
         async def open_yield_confirmation(self):
             self.calls.append("yield")
 
-        async def confirm_yield(self, *, frame_budget=None, wall_timeout=None):
+        async def confirm_yield(
+            self, *, frame_budget=None, wall_timeout=None, identity_sampler=None
+        ):
             self.calls.append(("yes", frame_budget, wall_timeout))
             return result_state
 

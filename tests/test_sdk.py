@@ -91,7 +91,7 @@ async def test_sdk_real_http_play_checkpoint_restore_and_errors(memory, tmp_path
     from aw2_lab.match_controller import MutationOutcome
 
     class Executor:
-        def __init__(self, navigator, tracker):
+        def __init__(self, navigator, tracker, *_runtime_args):
             self.tracker = tracker
 
         async def execute(self, request, observation):

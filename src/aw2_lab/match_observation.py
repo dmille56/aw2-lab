@@ -2,18 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
 from aw2_lab.lifecycle import LifecyclePhase
+from aw2_lab.state_decoder import decode_identity_observations
 from aw2_lab.state_model import (
     GAME_STATE_SCHEMA_VERSION,
     GameState,
     ValueStatus,
 )
+from aw2_lab.state_validation import BattleMemorySnapshot, validate_battle_snapshot
 from aw2_lab.ui_state import CURSOR_CACHE_MISMATCH, CursorStatus, MenuFamily
 from aw2_lab.unit_identity import (
     IDENTITY_SCHEMA_VERSION,
@@ -307,6 +309,63 @@ class MatchObservationTracker:
         self._restore_pending = False
         return observation
 
+    def observe_intermediate(self, game_state: GameState) -> bool:
+        """Fold one validated mid-turn snapshot into the identity ledger.
+
+        Computer seats resolve several actions inside one uncommitted
+        resolution window. Sampling validated snapshots during that window lets
+        the ledger observe a slot emptied by destruction before a same-type
+        rebuild reuses it, so the replacement receives a fresh lifetime instead
+        of inheriting the destroyed unit's identity. The sample never publishes
+        an observation, advances a revision, or moves the last-committed frame,
+        and callers must supply chronologically ordered samples. Returns False
+        when the sample is not a validated live battle snapshot or when the
+        ledger is not accepting intermediate observations.
+        """
+        if (
+            self._continuity_error is not None
+            or self._restore_pending
+            or game_state.lifecycle.phase is not LifecyclePhase.BATTLE_PLAYER_TURN
+            or game_state.battle.status is not ValueStatus.AVAILABLE
+            or game_state.battle.value is None
+        ):
+            return False
+        battle = game_state.battle.value
+        return self._absorb_observations(
+            game_state.frame,
+            (
+                UnitObservation(
+                    reference=unit.reference,
+                    unit_type=unit.unit_type,
+                    x=unit.x,
+                    y=unit.y,
+                )
+                for unit in battle.units
+            ),
+        )
+
+    def observe_observations(self, frame: int, observations: Iterable[UnitObservation]) -> bool:
+        """Fold one strictly validated unit-table probe into the identity ledger.
+
+        Blocked combat phases refuse to publish live battle data, so automatic
+        resolution windows also fold identity observations derived from the raw
+        unit table of the same captured RAM frame. Only probes whose structure
+        validates become observations here; the frame must not predate the
+        last-committed frame. Returns False when the ledger is not accepting
+        intermediate observations.
+        """
+        return self._absorb_observations(frame, observations)
+
+    def _absorb_observations(self, frame: int, observations: Iterable[UnitObservation]) -> bool:
+        if self._continuity_error is not None or self._restore_pending:
+            return False
+        if self._last_frame is not None and frame < self._last_frame:
+            return False
+        ledger = UnitIdentityTracker.from_checkpoint(self._identities.checkpoint_metadata())
+        ledger.reconcile(observations)
+        self._identities = ledger
+        return True
+
     def commit_terminal_boundary(
         self, game_state: GameState, *, cause: RevisionCause = RevisionCause.COMMAND
     ) -> MatchObservation:
@@ -361,6 +420,35 @@ class MatchObservationTracker:
             last_frame=self._last_frame,
             identity_metadata=self._identities.checkpoint_metadata(),
         )
+
+
+@dataclass(slots=True)
+class TurnIdentitySampler:
+    """Fold automatic-resolution samples into the identity ledger.
+
+    Player-turn snapshots fold in through the ledger's validated battle data.
+    While AW2 keeps the engine inside a blocked combat phase, live decoding
+    refuses to publish battle data, so the sampler additionally derives identity
+    observations from the raw unit table of the same RAM snapshot captured for
+    the polled state. Deriving from that shared snapshot keeps state and probe
+    on one verified frame and avoids a redundant capture per poll. A table that
+    does not validate strictly yields no information and never tombstones an
+    identity; sampling never publishes an observation or advances a revision.
+    """
+
+    tracker: MatchObservationTracker
+
+    async def __call__(
+        self, state: GameState, snapshot: BattleMemorySnapshot | None = None
+    ) -> bool:
+        if self.tracker.observe_intermediate(state):
+            return True
+        if snapshot is None:
+            return False
+        observations = decode_identity_observations(snapshot, validate_battle_snapshot(snapshot))
+        if observations is None:
+            return False
+        return self.tracker.observe_observations(state.frame, observations)
 
 
 def has_unsettled_map_cursor(state: GameState) -> bool:

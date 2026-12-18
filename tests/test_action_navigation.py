@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import replace
+from typing import cast
 from uuid import uuid4
 
 import pytest
@@ -14,12 +15,13 @@ from aw2_lab.action_navigation import (
     NavigationLimits,
     validate_path,
 )
-from aw2_lab.bridge import CursorBatchResult
+from aw2_lab.bridge import CursorBatchResult, LuaBridgeClient
 from aw2_lab.lifecycle import BattleDecodeSafety, LifecyclePhase
 from aw2_lab.match_observation import MatchObservationTracker
 from aw2_lab.production_rules import PRODUCTION_BY_TERRAIN
 from aw2_lab.state_decoder import decode_snapshot
 from aw2_lab.state_model import GameState, ObservedValue, ValueStatus
+from aw2_lab.state_validation import BattleMemorySnapshot
 from aw2_lab.ui_state import (
     CURSOR_CACHE_MISMATCH,
     CursorStatus,
@@ -250,6 +252,113 @@ def test_end_turn_probes_transition_and_verifies_full_boundary(
             expected_frames.append(boundary_frame + 1)
             assert result.ui.map_cursor.status is CursorStatus.AVAILABLE
         assert full_frames == expected_frames
+
+
+def test_confirm_end_turn_offers_every_polled_state_to_identity_sampler(
+    memory, monkeypatch
+) -> None:
+    initial = decode_snapshot(snapshot(memory))
+    start = initial.frame
+    boundary_frame = start + 93
+    full_frames: list[int] = []
+
+    class TurnBridge:
+        frame = start
+        pressed = False
+
+        async def observe(self) -> GameState:
+            full_frames.append(self.frame)
+            ready = self.frame >= boundary_frame
+            menu = (
+                MenuObservation(self.frame, MenuFamily.MAP_INPUT)
+                if ready
+                else MenuObservation(
+                    self.frame,
+                    MenuFamily.COMMAND if not self.pressed else MenuFamily.UNRESOLVED,
+                    selected_item=MenuItem.END,
+                    actionable=not self.pressed,
+                )
+            )
+            return replace(
+                initial,
+                frame=self.frame,
+                validation=replace(
+                    initial.validation,
+                    frame=self.frame,
+                    lifecycle=replace(
+                        initial.lifecycle,
+                        phase=LifecyclePhase.BATTLE_PLAYER_TURN
+                        if ready
+                        else LifecyclePhase.BATTLE_ENGINE_UNRESOLVED,
+                    ),
+                ),
+                ui=replace(
+                    initial.ui,
+                    frame=self.frame,
+                    map_cursor=replace(initial.ui.map_cursor, frame=self.frame),
+                    menu=menu,
+                ),
+            )
+
+        async def advance_frames(self, frames: int) -> int:
+            self.frame += frames
+            return self.frame
+
+        async def press_keys(self, keys: int, frames: int) -> int:
+            assert keys == 1
+            self.pressed = True
+            return await self.advance_frames(frames)
+
+    async def probe(bridge):
+        return (
+            bridge.frame,
+            LifecyclePhase.BATTLE_PLAYER_TURN
+            if bridge.frame >= boundary_frame
+            else LifecyclePhase.BATTLE_ENGINE_UNRESOLVED,
+        )
+
+    monkeypatch.setattr("aw2_lab.action_navigation.capture_lifecycle_phase", probe)
+    bridge = TurnBridge()
+    snapshot_sentinel = object()
+
+    async def observe_snapshot():
+        return await bridge.observe(), cast(BattleMemorySnapshot, snapshot_sentinel)
+
+    navigator = ActionNavigator(bridge, bridge.observe, snapshot_observer=observe_snapshot)
+    sampled: list[GameState] = []
+    sampled_snapshots: list[object] = []
+
+    async def sample(state: GameState, snapshot: BattleMemorySnapshot | None) -> bool:
+        sampled.append(state)
+        sampled_snapshots.append(snapshot)
+        return True
+
+    result = asyncio.run(navigator.confirm_end_turn(identity_sampler=sample))
+
+    assert result.frame == boundary_frame
+    # The pre-End observation is not offered; every polled snapshot inside the
+    # resolution wait is, including the non-candidate lifecycle probe poll.
+    assert [state.frame for state in sampled] == [start + 63, boundary_frame]
+    # Every offered state carries the snapshot captured for its own frame.
+    assert sampled_snapshots == [snapshot_sentinel, snapshot_sentinel]
+    # Sampling polls keep the watchdog's cached failure context current.
+    assert navigator._last_state is not None
+    assert navigator._last_state.frame == boundary_frame
+    assert full_frames == [start, start + 2, start + 33, start + 63, boundary_frame]
+
+
+def test_identity_sampling_requires_a_snapshot_observer() -> None:
+    async def observe() -> GameState:
+        raise AssertionError("Navigation must not observe without a snapshot observer")
+
+    async def sample(state: GameState, snapshot: BattleMemorySnapshot | None) -> bool:
+        raise AssertionError("Sampling must not run without a snapshot observer")
+
+    navigator = ActionNavigator(cast(LuaBridgeClient, None), observe)
+    with pytest.raises(ValueError, match="snapshot observer"):
+        asyncio.run(navigator.confirm_end_turn(identity_sampler=sample))
+    with pytest.raises(ValueError, match="snapshot observer"):
+        asyncio.run(navigator.confirm_yield(identity_sampler=sample))
 
 
 def test_unit_selection_uses_resolution_timeout_for_cursor_travel(memory, monkeypatch) -> None:

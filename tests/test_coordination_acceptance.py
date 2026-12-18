@@ -31,7 +31,7 @@ async def test_sdk_concurrent_duplicate_and_stale_submissions_execute_once(
     calls = 0
 
     class Executor:
-        def __init__(self, navigator, tracker):
+        def __init__(self, navigator, tracker, *_runtime_args):
             self.tracker = tracker
 
         async def execute(self, request, observation):
@@ -224,7 +224,7 @@ async def test_journal_failure_never_reports_public_gameplay_success(
     calls = 0
 
     class Executor:
-        def __init__(self, navigator, tracker):
+        def __init__(self, navigator, tracker, *_runtime_args):
             self.tracker = tracker
 
         async def execute(self, request, observation):

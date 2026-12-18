@@ -14,7 +14,7 @@ from aw2_lab.bridge import MAX_CURSOR_BATCH_STEPS, MAX_CURSOR_HOLD_STEPS, LuaBri
 from aw2_lab.lifecycle import LifecyclePhase
 from aw2_lab.match_observation import MatchObservation, has_unsettled_map_cursor
 from aw2_lab.state_model import BattleState, GameState, ValueStatus
-from aw2_lab.state_validation import capture_lifecycle_phase
+from aw2_lab.state_validation import BattleMemorySnapshot, capture_lifecycle_phase
 from aw2_lab.ui_state import CursorStatus, MenuFamily, MenuItem
 
 _KEY_A = 1
@@ -107,8 +107,15 @@ class NavigationError(RuntimeError):
 
 
 StateObserver = Callable[[], Awaitable[GameState]]
+# Captures the decoded state and the raw RAM snapshot of the same frame in one
+# bridge capture, so sampling never recaptures or drifts onto another frame.
+SnapshotObserver = Callable[[], Awaitable[tuple[GameState, BattleMemorySnapshot]]]
 ScreenshotWriter = Callable[[Path], Awaitable[Path]]
 Postcondition = Callable[[GameState], bool]
+# Offered every polled state together with the snapshot captured for that exact
+# frame while a bounded resolution wait runs; the ledger decides which samples
+# it can fold in without bound, and the result is ignored.
+IdentitySampler = Callable[[GameState, BattleMemorySnapshot | None], Awaitable[bool]]
 
 
 def validate_path(
@@ -209,6 +216,7 @@ class ActionNavigator:
     bridge: LuaBridgeClient
     observe: StateObserver
     limits: NavigationLimits = field(default_factory=NavigationLimits)
+    snapshot_observer: SnapshotObserver | None = None
     screenshot_writer: ScreenshotWriter | None = None
     screenshot_directory: Path | None = None
     inputs: list[InputEvent] = field(default_factory=list, init=False)
@@ -327,12 +335,19 @@ class ActionNavigator:
         selected_menu: GameState | None = None,
         frame_budget: int | None = None,
         wall_timeout: float | None = None,
+        identity_sampler: IdentitySampler | None = None,
     ) -> GameState:
         """Activate End and wait for the opponent turn or a terminal result.
 
         Computer seats resolve automatic AI turns before the next external
-        dispatch boundary, so callers may raise the resolution budget.
+        dispatch boundary, so callers may raise the resolution budget. An
+        ``identity_sampler`` receives every polled state together with the RAM
+        snapshot captured for that exact frame, so the identity ledger can
+        observe intermediate computer-turn snapshots without publishing or
+        recapturing. Sampling requires a ``snapshot_observer``.
         """
+        if identity_sampler is not None and self.snapshot_observer is None:
+            raise ValueError("Identity sampling requires a snapshot observer")
         async with self._bounded_operation(
             timeout=self.limits.resolution_wall_timeout if wall_timeout is None else wall_timeout
         ):
@@ -374,6 +389,7 @@ class ActionNavigator:
                 ),
                 poll_frames=self.limits.resolution_poll_frames,
                 candidate_phases=_TERMINAL_PHASES | {LifecyclePhase.BATTLE_PLAYER_TURN},
+                sample=identity_sampler,
             )
 
     async def open_yield_confirmation(self) -> GameState:
@@ -400,12 +416,20 @@ class ActionNavigator:
             )
 
     async def confirm_yield(
-        self, *, frame_budget: int | None = None, wall_timeout: float | None = None
+        self,
+        *,
+        frame_budget: int | None = None,
+        wall_timeout: float | None = None,
+        identity_sampler: IdentitySampler | None = None,
     ) -> GameState:
         """Choose Yes on the typed Yield prompt and wait for a result boundary.
 
         Computer seats resolve automatic AI turns after a yield before the next
         external dispatch boundary, so callers may raise the resolution budget.
+        An ``identity_sampler`` receives every polled state together with the
+        RAM snapshot captured for that exact frame, so the identity ledger can
+        observe intermediate computer-turn snapshots without publishing or
+        recapturing. Sampling requires a ``snapshot_observer``.
         If the yielding seat is the last external one and its team still has a
         computer member, no further external boundary occurs: the wait instead
         runs to a terminal phase, and a computer-only match that outlasts the
@@ -414,6 +438,8 @@ class ActionNavigator:
         async with self._bounded_operation(
             timeout=self.limits.resolution_wall_timeout if wall_timeout is None else wall_timeout
         ):
+            if identity_sampler is not None and self.snapshot_observer is None:
+                raise ValueError("Identity sampling requires a snapshot observer")
             self._begin("confirm_yield")
             state = await self._observe()
             if (
@@ -463,6 +489,7 @@ class ActionNavigator:
                     self.limits.resolution_frame_budget if frame_budget is None else frame_budget
                 ),
                 poll_frames=self.limits.resolution_poll_frames,
+                sample=identity_sampler,
             )
 
     async def _move_cursor(self, x: int, y: int) -> GameState:
@@ -1587,6 +1614,7 @@ class ActionNavigator:
         poll_frames: int | None = None,
         guard: Postcondition | None = None,
         candidate_phases: frozenset[LifecyclePhase] | None = None,
+        sample: IdentitySampler | None = None,
     ) -> GameState:
         budget = self.limits.frame_budget if frame_budget is None else frame_budget
         interval = self.limits.poll_frames if poll_frames is None else poll_frames
@@ -1626,10 +1654,35 @@ class ActionNavigator:
                     state = await self._observe()
                     raise await self._fail("Lifecycle probe does not match polling frame", state)
                 if phase not in candidate_phases:
+                    # A sampler needs the settled unit table, so capture and offer
+                    # the non-candidate poll instead of skipping it silently.
+                    if sample is not None:
+                        state, snapshot = await self._observe_with_snapshot()
+                        if state.frame != end:
+                            raise await self._fail(
+                                "Observed state frame does not match polling frame", state
+                            )
+                        await sample(state, snapshot)
                     continue
-            state = await self._observe()
+            if sample is not None:
+                state, snapshot = await self._observe_with_snapshot()
+            else:
+                state = await self._observe()
             if state.frame != end:
                 raise await self._fail("Observed state frame does not match polling frame", state)
+            if sample is not None:
+                await sample(state, snapshot)
+
+    async def _observe_with_snapshot(self) -> tuple[GameState, BattleMemorySnapshot]:
+        """Capture the polled state and its raw RAM frame in one bridge capture."""
+        observer = self.snapshot_observer
+        if observer is None:
+            raise RuntimeError("Identity sampling requires a snapshot observer")
+        state, snapshot = await observer()
+        # Keep the watchdog's failure context on the latest polled frame, exactly
+        # as every other observation path does.
+        self._last_state = state
+        return state, snapshot
 
     async def _fail(self, message: str, state: GameState) -> NavigationError:
         screenshot: str | None = None

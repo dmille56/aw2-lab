@@ -24,7 +24,7 @@ from aw2_lab.match_contract import (
 )
 from aw2_lab.match_observation import MatchObservationTracker
 from aw2_lab.rom_profile import select_rom_profile
-from aw2_lab.state_decoder import capture_game_state
+from aw2_lab.state_decoder import capture_game_state, capture_game_state_with_snapshot
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("AW2_RUN_MULTIPLAYER_TESTS") != "1",
@@ -114,7 +114,12 @@ def test_live_computer_seat_setup_and_handoffs(
             async def observe():
                 return await capture_game_state(bridge, rom_path=rom)
 
-            executor = EndTurnActionExecutor(ActionNavigator(bridge, observe), tracker)
+            async def observe_snapshot():
+                return await capture_game_state_with_snapshot(bridge, rom_path=rom)
+
+            executor = EndTurnActionExecutor(
+                ActionNavigator(bridge, observe, snapshot_observer=observe_snapshot), tracker
+            )
 
             async def end_turn(slot: int):
                 nonlocal observation

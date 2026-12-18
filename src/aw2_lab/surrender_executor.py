@@ -13,6 +13,7 @@ from aw2_lab.match_observation import (
     IdentityStatus,
     MatchObservation,
     MatchObservationTracker,
+    TurnIdentitySampler,
 )
 from aw2_lab.ui_state import MenuItem
 
@@ -50,6 +51,7 @@ class SurrenderActionExecutor:
             result = await self.navigator.confirm_yield(
                 frame_budget=self.navigator.limits.cpu_resolution_frame_budget,
                 wall_timeout=self.navigator.limits.cpu_wall_timeout,
+                identity_sampler=TurnIdentitySampler(self.tracker),
             )
         else:
             result = await self.navigator.confirm_yield()

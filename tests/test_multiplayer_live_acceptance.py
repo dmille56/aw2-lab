@@ -40,7 +40,7 @@ from aw2_lab.move_capture_executor import MoveCaptureActionExecutor
 from aw2_lab.move_wait_executor import MoveWaitActionExecutor
 from aw2_lab.purchase_executor import PurchaseActionExecutor
 from aw2_lab.rom_profile import select_rom_profile
-from aw2_lab.state_decoder import capture_game_state
+from aw2_lab.state_decoder import capture_game_state, capture_game_state_with_snapshot
 from aw2_lab.surrender_executor import SurrenderActionExecutor
 
 pytestmark = pytest.mark.skipif(
@@ -122,7 +122,12 @@ def test_live_multiplayer_setup(mode: str, map_id: str, tmp_path: Path) -> None:
                 async def observe():
                     return await capture_game_state(bridge, rom_path=rom)
 
-                executor = EndTurnActionExecutor(ActionNavigator(bridge, observe), tracker)
+                async def observe_snapshot():
+                    return await capture_game_state_with_snapshot(bridge, rom_path=rom)
+
+                executor = EndTurnActionExecutor(
+                    ActionNavigator(bridge, observe, snapshot_observer=observe_snapshot), tracker
+                )
                 for index in range(len(co_ids)):
                     request = CommandRequest(
                         match_id=observation.match_id,

@@ -44,6 +44,7 @@ from aw2_lab.state_validation import (
     validate_battle_snapshot,
 )
 from aw2_lab.ui_state import observe_map_cursor, observe_menu
+from aw2_lab.unit_identity import UnitObservation
 
 
 def decode_snapshot(
@@ -98,8 +99,69 @@ async def capture_game_state(
     ROM fails before any bridge operation; drift or truncated reads fail before
     any state is published.
     """
+    state, _ = await capture_game_state_with_snapshot(bridge, rom_path=rom_path, versus=versus)
+    return state
+
+
+async def capture_game_state_with_snapshot(
+    bridge: LuaBridgeClient,
+    *,
+    rom_path: Path,
+    versus: FixedMatchConfiguration | None = None,
+) -> tuple[GameState, BattleMemorySnapshot]:
+    """Capture one RAM frame and return both the decoded state and the snapshot.
+
+    Callers that need raw RAM views beyond the published state, such as unit
+    identity probing inside blocked combat phases, derive them from the same
+    validated frame instead of recapturing, so state and probe cannot diverge
+    onto different frames.
+    """
     layout = load_battle_layout(rom_path)
-    return decode_snapshot(await capture_battle_snapshot(bridge, layout), versus=versus)
+    snapshot = await capture_battle_snapshot(bridge, layout)
+    return decode_snapshot(snapshot, versus=versus), snapshot
+
+
+_IDENTITY_PROBE_PHASES = frozenset(
+    {
+        LifecyclePhase.BATTLE_TRANSITION,
+        LifecyclePhase.BATTLE_COMBAT,
+        LifecyclePhase.BATTLE_POWER,
+        LifecyclePhase.BATTLE_COMPUTER_TURN,
+        LifecyclePhase.BATTLE_PLAYER_TURN,
+        LifecyclePhase.BATTLE_ENGINE_UNRESOLVED,
+    }
+)
+
+
+def decode_identity_observations(
+    snapshot: BattleMemorySnapshot, report: BattleValidationReport
+) -> tuple[UnitObservation, ...] | None:
+    """Read active unit records for identity tracking, or report no information.
+
+    Live battle decoding stays gated to player turns, but the unit table is
+    validated for internal consistency on every frame. When lifecycle, geometry,
+    players, and units all validate strictly, the active records are returned as
+    identity observations. Transient, ambiguous, or invalid tables return None so
+    callers treat the probe as missing information, never as absence.
+    """
+    if (
+        report.lifecycle.phase not in _IDENTITY_PROBE_PHASES
+        or report.geometry.status is not ValidationStatus.VALID
+        or report.players.status is not ValidationStatus.VALID
+        or report.units.status is not ValidationStatus.VALID
+    ):
+        return None
+    observations = []
+    for army in range(4):
+        for slot in range(1, UNITS_PER_ARMY + 1):
+            reference = army * 64 + slot
+            record = snapshot.read(UNIT_BASE + reference * UNIT_STRIDE, UNIT_STRIDE)
+            if not record[0]:
+                continue
+            observations.append(
+                UnitObservation(reference=reference, unit_type=record[0], x=record[2], y=record[3])
+            )
+    return tuple(observations)
 
 
 _RESULT_PHASES = frozenset(

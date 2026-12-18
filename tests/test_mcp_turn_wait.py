@@ -43,7 +43,7 @@ async def test_active_player_can_recover_a_committed_cursor_mismatch(memory, tmp
     cache = CURSOR_CACHE - 0x03000000
 
     class LegacyMove:
-        def __init__(self, navigator, tracker):
+        def __init__(self, navigator, tracker, *_runtime_args):
             self.tracker = tracker
 
         async def execute(self, request, observation):
@@ -175,7 +175,7 @@ async def test_turn_change_wakes_waiter_and_does_not_hold_queue(memory, tmp_path
         return Controlled
 
     class Executor:
-        def __init__(self, navigator, tracker):
+        def __init__(self, navigator, tracker, *_runtime_args):
             self.tracker = tracker
 
         async def execute(self, request, observation):

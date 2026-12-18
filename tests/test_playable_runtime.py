@@ -309,7 +309,7 @@ async def test_dispatch_uses_current_tracker_after_restore_and_commits_boundary(
     calls = []
 
     class Executor:
-        def __init__(self, navigator, tracker):
+        def __init__(self, navigator, tracker, *_runtime_args):
             assert navigator.bridge is bridge
             self.tracker = tracker
 
@@ -875,7 +875,7 @@ async def test_rollback_replaces_shared_tracker_and_next_command_uses_it(
     class Executor:
         attempts = 0
 
-        def __init__(self, navigator, tracker):
+        def __init__(self, navigator, tracker, *_runtime_args):
             self.tracker = tracker
             self.navigator = navigator
 
@@ -945,7 +945,7 @@ async def test_finished_boundary_is_checkpointed_and_recovers_without_live_units
     runtime, public, match_id, operator, bridge = await setup(memory, tmp_path)
 
     class Finish:
-        def __init__(self, navigator, tracker):
+        def __init__(self, navigator, tracker, *_runtime_args):
             self.tracker = tracker
 
         async def execute(self, request, observation):

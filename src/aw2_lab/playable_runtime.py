@@ -35,8 +35,9 @@ from aw2_lab.power_executor import (
 )
 from aw2_lab.purchase_executor import PurchaseActionExecutor
 from aw2_lab.silo_executor import SiloLaunchActionExecutor
-from aw2_lab.state_decoder import capture_game_state
+from aw2_lab.state_decoder import capture_game_state, capture_game_state_with_snapshot
 from aw2_lab.state_model import GameState
+from aw2_lab.state_validation import BattleMemorySnapshot
 from aw2_lab.submarine_executor import DiveActionExecutor, RiseActionExecutor
 from aw2_lab.supply_executor import SupplyActionExecutor
 from aw2_lab.surrender_executor import SurrenderActionExecutor
@@ -77,6 +78,7 @@ class PlayableRuntime:
         self.navigator = ActionNavigator(
             bridge,
             self._observe,
+            snapshot_observer=self._capture_with_snapshot,
             screenshot_writer=self._save_navigation_screenshot,
             screenshot_directory=store.root / "navigation-failures",
         )
@@ -90,6 +92,13 @@ class PlayableRuntime:
     async def _capture(self) -> GameState:
         versus = self._service.session.configuration if self._service is not None else None
         return await capture_game_state(self.bridge, rom_path=self.rom_path, versus=versus)
+
+    async def _capture_with_snapshot(self) -> tuple[GameState, BattleMemorySnapshot]:
+        """Capture one frame for sampling polls, mirroring the boundary capture."""
+        versus = self._service.session.configuration if self._service is not None else None
+        return await capture_game_state_with_snapshot(
+            self.bridge, rom_path=self.rom_path, versus=versus
+        )
 
     async def _save_navigation_screenshot(self, path: Path) -> Path:
         return await self.bridge.save_screenshot(path)
@@ -166,9 +175,7 @@ class PlayableRuntime:
                 "Runtime session does not match the committed state",
             )
         # Restores replace session.tracker. Never retain it in long-lived executors.
-        executors: dict[
-            str, Callable[[ActionNavigator, MatchObservationTracker], ActionExecutor]
-        ] = {
+        executors: dict[str, Callable[..., ActionExecutor]] = {
             "move_wait": MoveWaitActionExecutor,
             "move_attack": MoveAttackActionExecutor,
             "attack": MoveAttackActionExecutor,

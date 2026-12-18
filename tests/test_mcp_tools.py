@@ -686,7 +686,7 @@ async def test_gameplay_receipts_retries_conflicts_and_permissions(
     executed = []
 
     class Executor:
-        def __init__(self, navigator, tracker):
+        def __init__(self, navigator, tracker, *_runtime_args):
             self.tracker = tracker
 
         async def execute(self, request, observation):
@@ -1228,7 +1228,7 @@ async def test_authorized_state_command_resources_and_coherent_screenshot(
     runtime.controller.set_screenshot_provider(screenshot)
 
     class EndTurnExecutor:
-        def __init__(self, navigator, tracker):
+        def __init__(self, navigator, tracker, *_runtime_args):
             self.tracker = tracker
 
         async def execute(self, request, observation):
