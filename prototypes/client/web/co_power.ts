@@ -18,6 +18,14 @@ const verifiedStars: Record<number, { power: number; super?: number }> = {
 const formatUnits = (value: number) =>
   `${new Intl.NumberFormat("en-US").format(value)} charge units`;
 
+export function activePowerName(
+  value: number,
+): "CO Power" | "Super Power" | null {
+  if (value === 1) return "CO Power";
+  if (value === 2) return "Super Power";
+  return null;
+}
+
 export function activePowerLabel(value: number): string {
   if (value === 0) return "Inactive";
   if (value === 1) return "Power active";

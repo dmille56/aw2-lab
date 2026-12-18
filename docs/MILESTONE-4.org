@@ -1648,17 +1648,19 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     baseline; duplicate refreshes/reconnects do not announce the same turn again.
     Snapshots/operators do not get personal turn notices. Human review pending.
 
-*** TODO Announce CO Power and Super Power activations
+*** IN-PROGRESS Announce CO Power and Super Power activations
     When the match confirms an activation, show a toast and a brief,
     attention-grabbing fullscreen animation. Identify the activating CO and
     distinguish CO Power from Super Power. Respect reduced-motion settings and
     avoid replaying the announcement on refresh or reconnect.
+    Implemented in the shared web and desktop client. Live playtesting pending.
 
-*** TODO Make active CO Powers easy to spot
+*** IN-PROGRESS Make active CO Powers easy to spot
     Make the existing active-state label more prominent in the match HUD.
     Identify whose CO Power or Super Power is active and keep the indicator
     visible after the announcement ends. Clear the indicator when the
     authoritative match state reports that the power has worn off.
+    Implemented with labeled badges in each player's HUD card. Live playtesting pending.
 
 *** IN-PROGRESS Label the movement action as Move & Wait
     Human playtest feedback (2026-11-16): "Wait" is confusing when the action

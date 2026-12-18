@@ -6,6 +6,7 @@ import { coName } from "./presentation";
 import { PlayerMatchStats } from "./PlayerMatchStats";
 import {
   activePowerLabel,
+  activePowerName,
   powerMeterLabel,
   powerReadiness,
   powerCharge,
@@ -30,6 +31,7 @@ export function PlayerHud({
           charge = powerCharge(player),
           portrait = pack?.portraits?.[String(player.co_id)];
         const fundsVisible = !fogRestricted || player.slot === yourSlot;
+        const activePower = activePowerName(player.active_power);
         const readiness =
           powerReadiness(player, "super") === "ready"
             ? "Super Power ready"
@@ -118,12 +120,26 @@ export function PlayerHud({
                   {powerMeterLabel(player.power_meter)}
                 </span>
               )}
-              <span
-                className={`power-readiness${readiness.includes("ready") ? " power-ready" : ""}`}
-              >
-                {readiness}
-              </span>
+              {!activePower && (
+                <span
+                  className={`power-readiness${readiness.includes("ready") ? " power-ready" : ""}`}
+                >
+                  {readiness}
+                </span>
+              )}
             </div>
+            {activePower && (
+              <strong
+                className="hud-active-power"
+                data-power={player.active_power}
+              >
+                <span aria-hidden="true">★</span> {activePower} active
+                <span className="sr-only">
+                  {" "}
+                  for {name}, Player {player.slot}
+                </span>
+              </strong>
+            )}
           </div>
         );
       })}

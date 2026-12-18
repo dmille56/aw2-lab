@@ -105,6 +105,20 @@
   font-weight: 800;
 }
 
+.hud-active-power {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: #ffcf40;
+  color: #171717;
+  font-size: 0.875rem;
+}
+
+.hud-active-power[data-power="2"] {
+  background: #90dcff;
+}
+
 .charge-unknown {
   display: block;
   font-size: 12px;

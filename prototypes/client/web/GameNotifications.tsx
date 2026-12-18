@@ -1,14 +1,20 @@
 import { useEffect, useRef, useState } from "react";
-import { humanSlot } from "./presentation";
+import { coName, humanSlot } from "./presentation";
 import type { ViewState } from "./session";
+import type { BattleState } from "./state";
 import { actionLabel } from "./action_labels";
+import { activePowerName } from "./co_power";
 import "./GameNotifications.css";
 export type Notice = {
   id: string;
   title: string;
   message: string;
-  kind: "error" | "warning" | "turn";
+  kind: "error" | "warning" | "turn" | "power";
 };
+type PowerNotice = Notice & {
+  power: NonNullable<ReturnType<typeof activePowerName>>;
+};
+
 export function GameNotifications({
   view,
   onRefresh,
@@ -17,6 +23,12 @@ export function GameNotifications({
   onRefresh?: () => void;
 }) {
   const [notices, setNotices] = useState<Notice[]>([]);
+  const [powerBanner, setPowerBanner] = useState<PowerNotice[]>([]);
+  const powerBaseline = useRef<{
+    matchId: string;
+    revision: number;
+    players: BattleState["players"];
+  } | null>(null);
   const seen = useRef(new Set<string>());
   const match = useRef(view.snapshot?.summary.match_id);
   const turns = useRef(new Map<string, Set<string>>());
@@ -137,39 +149,145 @@ export function GameNotifications({
       ].slice(-4),
     );
   }, [view.command, view.error, view.snapshot?.summary.match_id]);
-  return notices.length ? (
-    <section className="game-notifications" aria-label="Notifications">
-      {notices.map((notice) => (
-        <article
-          key={notice.id}
-          className={`game-toast toast-${notice.kind}`}
-          role={notice.kind === "turn" ? "status" : "alert"}
+
+  const snapshot = view.snapshot;
+  useEffect(() => {
+    if (
+      !view.connected ||
+      !view.ready ||
+      snapshot?.summary.lifecycle !== "playable"
+    ) {
+      powerBaseline.current = null;
+      setPowerBanner([]);
+      setNotices((previous) =>
+        previous.filter((item) => item.kind !== "power"),
+      );
+      return;
+    }
+    const observation = snapshot.observation;
+    const battle = observation?.game_state.battle;
+    if (
+      !snapshot.settled ||
+      !observation ||
+      battle?.status !== "available" ||
+      !battle.value
+    )
+      return;
+
+    const { match_id: matchId } = snapshot.summary;
+    const { revision } = observation;
+    const previous = powerBaseline.current;
+    powerBaseline.current = {
+      matchId,
+      revision,
+      players: battle.value.players,
+    };
+    // Connecting to a match with an active power establishes the initial HUD state.
+    if (
+      !previous ||
+      previous.matchId !== matchId ||
+      revision <= previous.revision
+    )
+      return;
+
+    const activations = battle.value.players.flatMap(
+      (player): PowerNotice[] => {
+        const power = activePowerName(player.active_power);
+        const before = previous.players.find(
+          (entry) => entry.slot === player.slot,
+        );
+        if (!power || !before || before.co_id !== player.co_id) return [];
+        // A state read can span both the end of a previous power and a new activation.
+        const count = player.power_use_counter;
+        const priorCount = before.power_use_counter;
+        const usedAgain =
+          count.status === "available" &&
+          priorCount.status === "available" &&
+          count.value !== null &&
+          priorCount.value !== null &&
+          count.value > priorCount.value;
+        if (before.active_power !== 0 && !usedAgain) return [];
+        return [
+          {
+            id: `power:${matchId}:${revision}:${player.slot}`,
+            kind: "power",
+            title: `${power} activated`,
+            message: `${coName(player.co_id)} · Player ${player.slot}`,
+            power,
+          },
+        ];
+      },
+    );
+    if (!activations.length) return;
+    setPowerBanner(activations);
+    setNotices((items) => [...items, ...activations].slice(-4));
+  }, [snapshot, view.connected, view.ready]);
+
+  useEffect(() => {
+    if (!powerBanner.length) return;
+    const timeout = window.setTimeout(() => setPowerBanner([]), 1800);
+    return () => window.clearTimeout(timeout);
+  }, [powerBanner]);
+
+  return (
+    <>
+      {powerBanner.length > 0 && (
+        <div
+          className="power-activation-overlay"
+          aria-hidden="true"
+          key={powerBanner[0].id}
         >
-          <div>
-            <strong>{notice.title}</strong>
-            <p>{notice.message}</p>
-            {notice.kind !== "turn" && (
-              <a href="#command-feedback">Action details and recovery</a>
-            )}
-            {notice.kind === "error" && onRefresh && (
-              <button type="button" onClick={onRefresh}>
-                Refresh board
+          {powerBanner.map((notice) => (
+            <div
+              className="power-activation-banner"
+              data-super={notice.power === "Super Power"}
+              key={notice.id}
+            >
+              <span>{notice.message}</span>
+              <strong>{notice.power}</strong>
+            </div>
+          ))}
+        </div>
+      )}
+      {notices.length > 0 && (
+        <section className="game-notifications" aria-label="Notifications">
+          {notices.map((notice) => (
+            <article
+              key={notice.id}
+              className={`game-toast toast-${notice.kind}`}
+              role={
+                notice.kind === "error" || notice.kind === "warning"
+                  ? "alert"
+                  : "status"
+              }
+            >
+              <div>
+                <strong>{notice.title}</strong>
+                <p>{notice.message}</p>
+                {(notice.kind === "error" || notice.kind === "warning") && (
+                  <a href="#command-feedback">Action details and recovery</a>
+                )}
+                {notice.kind === "error" && onRefresh && (
+                  <button type="button" onClick={onRefresh}>
+                    Refresh board
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                aria-label={`Dismiss ${notice.title}`}
+                onClick={() =>
+                  setNotices((previous) =>
+                    previous.filter((item) => item.id !== notice.id),
+                  )
+                }
+              >
+                ×
               </button>
-            )}
-          </div>
-          <button
-            type="button"
-            aria-label={`Dismiss ${notice.title}`}
-            onClick={() =>
-              setNotices((previous) =>
-                previous.filter((item) => item.id !== notice.id),
-              )
-            }
-          >
-            ×
-          </button>
-        </article>
-      ))}
-    </section>
-  ) : null;
+            </article>
+          ))}
+        </section>
+      )}
+    </>
+  );
 }
