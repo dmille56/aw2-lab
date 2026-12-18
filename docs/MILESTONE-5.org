@@ -363,3 +363,38 @@ after the accepted scope was complete and is recorded in the
      in the pinned Nix check environment, and the “shows match facts” locator
      is scoped to the match-details facts list so the player-HUD statistics no
      longer match it; the full browser suite passes.
+
+* Match rules follow-up
+
+** IN-PROGRESS Allow a shared starting funds grant at match start
+   Add an optional =rules.initial_funds= setting that starts a match with one
+   fund amount X granted to a chosen combination of player slots (including all
+   players), adding the amount on top of their starting balances (preserving
+   day-one income already paid) while the normal per-turn
+   income rule keeps accumulating. Apply the grant after cold-boot income
+   verification with a scoped, verified setup-time memory write; keep
+   arbitrary-memory-writes-as-gameplay explicitly unsupported. Cover the
+   durable and public contracts, validation, boot application, checkpoint
+   compatibility, and one opt-in live mGBA acceptance run.
+   - Implemented (2026-12-18): the shared =InitialFundsGrant= model is part of
+     the durable =MatchRules= and the public =RuleConfiguration= as an additive
+     optional field (amount 0–9,999,990 in multiples of 10; unique, non-empty
+     slot subset validated against the configured players). =boot_fixed_versus_match=
+     applies the grant with verified little-endian u32 writes at
+     =PLAYER_BASE + slot * PLAYER_STRIDE= only after =_verify_playable_state=
+     confirms the income-derived boundary, re-observes the state, and fails the
+     start as recovery-required on any mismatch; the committed boundary
+     observation already reflects the grant. Capabilities advertise
+     =configurable_initial_funds_grants= and the accepted amount range/slots,
+     while =arbitrary_memory_writes_as_gameplay= remains unsupported. Older
+     persisted documents parse as no grant. Covered by ROM-independent contract,
+     validation, boot-application, and pass-through tests in
+     =tests/test_api_contract.py= and =tests/test_playable_runtime.py=;
+     =pre-commit run --all-files=, =nix build=, and =nix run .#check-client=
+     pass.
+   - Remaining: the opt-in live acceptance run in
+     =tests/test_initial_funds_live_acceptance.py= is not yet verified. In this
+     environment the live cold boot stops at the pre-existing player-1 CO
+     identity mismatch (expected Andy, observed Max) before the grant point, so
+     the same failure blocks the existing rule-selection live acceptance run;
+     the mismatch is unrelated to this feature.

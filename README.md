@@ -24,7 +24,8 @@ shared with Pi in the same way as the [existing host launcher](examples/pi-host/
 global settings. Model calls use your configured provider account.
 
 Use `--map rainy_haven`, `--co-1 lash`, `--co-2 max`, `--income 5000`,
-`--day-limit none`, `--weather rain`, `--no-co-powers`, and
+`--day-limit none`, `--weather rain`, `--no-co-powers`, `--initial-funds 5000`
+with optional `--initial-funds-slots slot_1,slot_3`, and
 `--emulator-mode windowed` to choose supported game settings. Run
 `aw2-lab play --help` for all options. Maps requiring unlocks need a suitable
 local save profile. AI strategy and provider/model compatibility are host concerns.

@@ -80,7 +80,7 @@ All slots use external control and fixed colors in order: Red, Blue, Green,
 Yellow. Each slot can select any advertised CO. Three/four-player matches can
 assign teams A through C/D respectively, with at least two distinct teams;
 two-player matches retain teams A/B. Fog, income, day/capture limits, CO powers,
-and starting weather are configurable. Capabilities declare
+starting weather, and an optional shared starting-funds grant are configurable. Capabilities declare
 `observation_visibility: "omniscient_trusted_clients"`: fog affects the game,
 but authorized clients receive the full decoded board state. Do not use this
 mode for adversarial competitive play; player-specific visibility isolation is
@@ -125,6 +125,23 @@ it is not converted to a numeric sentinel or replaced with the default limit.
 500 increments. `co_powers` accepts `true` or `false`. Capabilities enumerate
 these values alongside day and capture limits. First-turn funds are verified
 against the selected income and each map's observed owned properties.
+
+The rule field `initial_funds` is optional and describes one shared starting-funds
+grant as `{"amount": X, "slots": [...]}`. `amount` is an integer from 0 through
+9,999,990 inclusive in multiples of 10. `slots` is a non-empty set of unique
+configured player slots, including all players. When present, the server adds
+`amount` on top of the observed starting balances of the granted slots after the
+playable-boundary income verification, so day-one income already paid survives
+the grant; the `income_per_property` rule keeps accumulating normally at turn
+starts. Players outside `slots` keep their income-derived balances. The grant
+uses a scoped, verified setup-time memory
+write; `arbitrary_memory_writes_as_gameplay` remains unsupported. Slots that are
+not configured players, duplicate slots, an empty slot list, and out-of-range or
+non-multiple-of-10 amounts return `422 invalid_request`. Capabilities advertise
+the accepted amount range and slots under
+`configuration_options.rule_options.initial_funds`. Omitting the field retains
+the default income-derived starting behavior, and older durable records without
+the field parse as no grant.
 
 The rule field `capture_limit` is required in an explicit configuration and
 represents the Capture Properties victory rule. Use JSON `null` for Off, or an

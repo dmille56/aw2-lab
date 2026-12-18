@@ -24,6 +24,7 @@ from aw2_lab.match_contract import (
     ContractModel,
     FixedMatchConfiguration,
     GameplayAction,
+    InitialFundsGrant,
     MatchLifecycle,
     PlayerSlot,
     PlayerSlotState,
@@ -63,6 +64,17 @@ class RuleConfiguration(ContractModel):
     day_limit: Annotated[int, Field(strict=True, ge=5, le=99)] | None
     capture_limit: Annotated[int, Field(strict=True, ge=12, le=27)] | None
     co_powers: bool = Field(strict=True)
+    # Additive optional shared grant; omitted means the normal income-derived balances.
+    initial_funds: InitialFundsGrant | None = None
+
+
+class InitialFundsOptions(ContractModel):
+    """Advertised shape of the optional shared starting-funds grant."""
+
+    minimum: Literal[0] = 0
+    maximum: Literal[9_999_990] = 9_999_990
+    step: Literal[10] = 10
+    slots: tuple[PlayerSlot, ...] = tuple(PlayerSlot)
 
 
 class RuleOptions(ContractModel):
@@ -74,6 +86,7 @@ class RuleOptions(ContractModel):
     capture_limit: tuple[int | None, ...] = (None, *range(12, 28))
     co_powers: tuple[bool, ...] = (True, False)
     fog: tuple[bool, ...] = (False, True)
+    initial_funds: InitialFundsOptions = InitialFundsOptions()
 
 
 class MatchConfiguration(ContractModel):

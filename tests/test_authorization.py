@@ -20,7 +20,13 @@ from aw2_lab.authorization import (
     Permission,
     load_operator_secret,
 )
-from aw2_lab.match_contract import ErrorCode, MatchLifecycle, PlayerSlot, SlotStatus
+from aw2_lab.match_contract import (
+    ErrorCode,
+    InitialFundsGrant,
+    MatchLifecycle,
+    PlayerSlot,
+    SlotStatus,
+)
 
 
 def token(character):
@@ -73,6 +79,30 @@ def test_create_is_durable_retry_safe_and_keeps_default_resolution(auth):
     assert_code(
         ErrorCode.REQUEST_ID_CONFLICT, lambda: restarted.create_match(operator(restarted), changed)
     )
+
+
+def test_create_fingerprint_strips_an_absent_initial_funds_grant(auth):
+    # Retries persisted before the grant field existed must keep hashing as before.
+    explicit = CreateMatchRequest(request_id=uuid4(), configuration=VERIFIED_CONFIGURATION)
+    payload = auth._create_fingerprint_payload(explicit)
+    assert "initial_funds" not in payload["configuration"]["rules"]
+    omitted = auth._create_fingerprint_payload(CreateMatchRequest(request_id=uuid4()))
+    assert omitted["configuration"] is None
+    granted = VERIFIED_CONFIGURATION.model_copy(
+        update={
+            "rules": VERIFIED_CONFIGURATION.rules.model_copy(
+                update={"initial_funds": InitialFundsGrant(amount=1000, slots=(PlayerSlot.SLOT_1,))}
+            )
+        }
+    )
+    payload = auth._create_fingerprint_payload(
+        CreateMatchRequest(request_id=uuid4(), configuration=granted)
+    )
+    assert payload["configuration"]["rules"]["initial_funds"] == {
+        "contract_version": 1,
+        "amount": 1000,
+        "slots": ["slot_1"],
+    }
 
 
 def test_claim_retry_after_expiry_and_restart_has_no_secret_echo(tmp_path):

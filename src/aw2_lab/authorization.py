@@ -428,10 +428,23 @@ class AuthorizationService:
             )
         return retry
 
+    @staticmethod
+    def _create_fingerprint_payload(request: CreateMatchRequest) -> object:
+        payload = request.model_dump(mode="json")
+        configuration = payload.get("configuration")
+        if isinstance(configuration, dict) and isinstance(configuration.get("rules"), dict):
+            rules = configuration["rules"]
+            # Keep retries persisted before the grant field existed hashable as before.
+            if rules.get("initial_funds") is None:
+                del rules["initial_funds"]
+        return payload
+
     def create_match(self, principal: Principal, request: CreateMatchRequest) -> MatchSummary:
         self.authorize(principal, Permission.ADMIN)
         # Preserve omission in the fingerprint; resolve the default only on first creation.
-        fingerprint = self._fingerprint("create", None, None, request.model_dump(mode="json"))
+        fingerprint = self._fingerprint(
+            "create", None, None, self._create_fingerprint_payload(request)
+        )
         with self._lock:
             retry = self._retry(self._state, request.request_id, fingerprint)
             if retry:

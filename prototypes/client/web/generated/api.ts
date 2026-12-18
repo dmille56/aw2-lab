@@ -561,6 +561,18 @@ export interface components {
              *           9000,
              *           9500
              *         ],
+             *         "initial_funds": {
+             *           "contract_version": 1,
+             *           "maximum": 9999990,
+             *           "minimum": 0,
+             *           "slots": [
+             *             "slot_1",
+             *             "slot_2",
+             *             "slot_3",
+             *             "slot_4"
+             *           ],
+             *           "step": 10
+             *         },
              *         "weather": [
              *           "clear",
              *           "rain",
@@ -575,6 +587,7 @@ export interface components {
              *         "day_limit": 30,
              *         "fog": false,
              *         "income_per_property": 1000,
+             *         "initial_funds": null,
              *         "weather": "clear"
              *       },
              *       "team_ids": [
@@ -619,6 +632,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -657,6 +671,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -695,6 +710,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -733,6 +749,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -771,6 +788,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -809,6 +827,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -847,6 +866,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -885,6 +905,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -923,6 +944,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -961,6 +983,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -999,6 +1022,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1037,6 +1061,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1075,6 +1100,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1113,6 +1139,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1151,6 +1178,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1189,6 +1217,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1227,6 +1256,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1265,6 +1295,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1303,6 +1334,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1341,6 +1373,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1379,6 +1412,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1417,6 +1451,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1455,6 +1490,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1493,6 +1529,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1531,6 +1568,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1569,6 +1607,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1607,6 +1646,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1645,6 +1685,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1683,6 +1724,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1721,6 +1763,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1759,6 +1802,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1797,6 +1841,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1835,6 +1880,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1873,6 +1919,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1911,6 +1958,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1949,6 +1997,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -1987,6 +2036,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2025,6 +2075,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2063,6 +2114,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2101,6 +2153,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2139,6 +2192,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2177,6 +2231,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2215,6 +2270,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2253,6 +2309,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2291,6 +2348,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2329,6 +2387,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2367,6 +2426,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2405,6 +2465,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2443,6 +2504,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2481,6 +2543,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2519,6 +2582,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2557,6 +2621,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2595,6 +2660,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2633,6 +2699,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2671,6 +2738,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2709,6 +2777,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2747,6 +2816,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2785,6 +2855,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2823,6 +2894,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2861,6 +2933,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2899,6 +2972,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2937,6 +3011,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -2975,6 +3050,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3013,6 +3089,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3051,6 +3128,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3089,6 +3167,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3127,6 +3206,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3165,6 +3245,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3203,6 +3284,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3241,6 +3323,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3279,6 +3362,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3317,6 +3401,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3363,6 +3448,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3409,6 +3495,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3455,6 +3542,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3509,6 +3597,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3563,6 +3652,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3617,6 +3707,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3671,6 +3762,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3725,6 +3817,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3771,6 +3864,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3817,6 +3911,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3863,6 +3958,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3909,6 +4005,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -3955,6 +4052,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4001,6 +4099,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4047,6 +4146,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4093,6 +4193,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4139,6 +4240,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4185,6 +4287,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4231,6 +4334,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4277,6 +4381,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4323,6 +4428,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4369,6 +4475,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4415,6 +4522,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4461,6 +4569,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4507,6 +4616,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4553,6 +4663,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4599,6 +4710,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4645,6 +4757,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4691,6 +4804,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4737,6 +4851,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4783,6 +4898,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4829,6 +4945,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4883,6 +5000,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4937,6 +5055,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -4991,6 +5110,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -5045,6 +5165,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -5099,6 +5220,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -5153,6 +5275,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -5207,6 +5330,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -5261,6 +5385,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -5315,6 +5440,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -5369,6 +5495,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -5423,6 +5550,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -5477,6 +5605,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -5531,6 +5660,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -5585,6 +5715,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -5639,6 +5770,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -5693,6 +5825,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -5747,6 +5880,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -5801,6 +5935,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -5855,6 +5990,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -5909,6 +6045,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -5963,6 +6100,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -6017,6 +6155,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -6071,6 +6210,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -6125,6 +6265,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -6179,6 +6320,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -6225,6 +6367,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -6271,6 +6414,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -6317,6 +6461,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -6363,6 +6508,7 @@ export interface components {
              *             "day_limit": 30,
              *             "fog": false,
              *             "income_per_property": 1000,
+             *             "initial_funds": null,
              *             "weather": "clear"
              *           }
              *         },
@@ -7071,6 +7217,18 @@ export interface components {
              *         9000,
              *         9500
              *       ],
+             *       "initial_funds": {
+             *         "contract_version": 1,
+             *         "maximum": 9999990,
+             *         "minimum": 0,
+             *         "slots": [
+             *           "slot_1",
+             *           "slot_2",
+             *           "slot_3",
+             *           "slot_4"
+             *         ],
+             *         "step": 10
+             *       },
              *       "weather": [
              *         "clear",
              *         "rain",
@@ -7088,6 +7246,7 @@ export interface components {
              *       "day_limit": 30,
              *       "fog": false,
              *       "income_per_property": 1000,
+             *       "initial_funds": null,
              *       "weather": "clear"
              *     }
              */
@@ -7145,6 +7304,7 @@ export interface components {
              *         "day_limit": 30,
              *         "fog": false,
              *         "income_per_property": 1000,
+             *         "initial_funds": null,
              *         "weather": "clear"
              *       }
              *     }
@@ -7463,6 +7623,66 @@ export interface components {
          * @enum {string}
          */
         IdentityStatus: "available" | "unavailable";
+        /**
+         * InitialFundsGrant
+         * @description One shared fund amount added to selected slots at match start.
+         *
+         *     The grant is added on top of the observed starting balances after cold-boot
+         *     income verification, preserving any day-one income already paid; the
+         *     per-turn income rule keeps accumulating normally.
+         */
+        InitialFundsGrant: {
+            /** Amount */
+            amount: number;
+            /**
+             * Contract Version
+             * @default 1
+             * @constant
+             */
+            contract_version: 1;
+            /** Slots */
+            slots: components["schemas"]["PlayerSlot"][];
+        };
+        /**
+         * InitialFundsOptions
+         * @description Advertised shape of the optional shared starting-funds grant.
+         */
+        InitialFundsOptions: {
+            /**
+             * Contract Version
+             * @default 1
+             * @constant
+             */
+            contract_version: 1;
+            /**
+             * Maximum
+             * @default 9999990
+             * @constant
+             */
+            maximum: 9999990;
+            /**
+             * Minimum
+             * @default 0
+             * @constant
+             */
+            minimum: 0;
+            /**
+             * Slots
+             * @default [
+             *       "slot_1",
+             *       "slot_2",
+             *       "slot_3",
+             *       "slot_4"
+             *     ]
+             */
+            slots: components["schemas"]["PlayerSlot"][];
+            /**
+             * Step
+             * @default 10
+             * @constant
+             */
+            step: 10;
+        };
         /** InvitationReference */
         InvitationReference: {
             /**
@@ -8438,6 +8658,8 @@ export interface components {
             fog: boolean;
             /** Income Per Property */
             income_per_property: number;
+            /** @default null */
+            initial_funds: components["schemas"]["InitialFundsGrant"] | null;
             /**
              * Weather
              * @enum {string}
@@ -8620,6 +8842,21 @@ export interface components {
              *     ]
              */
             income_per_property: number[];
+            /**
+             * @default {
+             *       "contract_version": 1,
+             *       "maximum": 9999990,
+             *       "minimum": 0,
+             *       "slots": [
+             *         "slot_1",
+             *         "slot_2",
+             *         "slot_3",
+             *         "slot_4"
+             *       ],
+             *       "step": 10
+             *     }
+             */
+            initial_funds: components["schemas"]["InitialFundsOptions"];
             /**
              * Weather
              * @default [

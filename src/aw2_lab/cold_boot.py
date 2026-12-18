@@ -12,11 +12,11 @@ from typing import Literal, Protocol
 from aw2_lab.bridge import LuaBridgeClient
 from aw2_lab.lifecycle import BattleControlObservation, LifecyclePhase, classify_lifecycle
 from aw2_lab.map_catalog import MAPS_BY_ID, MapId, VersusMap
-from aw2_lab.match_contract import CO_ID_VALUES, CoId, MatchRules
+from aw2_lab.match_contract import CO_ID_VALUES, CoId, MatchRules, PlayerSlot
 from aw2_lab.rom_profile import select_rom_profile
 from aw2_lab.state_decoder import capture_game_state
 from aw2_lab.state_model import GameState, ValueStatus, Weather
-from aw2_lab.state_validation import BATTLE_MAP_ID_ADDRESS
+from aw2_lab.state_validation import BATTLE_MAP_ID_ADDRESS, PLAYER_BASE, PLAYER_STRIDE
 
 _PROCESS_POOL = (0x0200D610, 32 * 0x6C)
 _CONTROL = (0x03003F3C, 0xC4)
@@ -155,6 +155,7 @@ async def boot_fixed_versus_match(
         raise ColdBootError("Invalid map player count or team assignments")
     if any(co_id not in _CO_SETUP_INDEX for co_id in co_ids):
         raise ColdBootError("Requested CO selection is not recognized")
+    _validate_initial_funds(match_rules, len(co_ids))
     if fresh_roster and any(co_id not in _FRESH_SAVE_CO_SETUP_INDEX for co_id in co_ids):
         raise ColdBootError(
             "A fresh-save CO is not verified in the fresh roster: "
@@ -640,11 +641,15 @@ async def boot_fixed_versus_match(
         await checkpoint("verified-configurable-rules", rules)
         await tap("start-battle", _KEY_A)
         await wait_for(LifecyclePhase.BATTLE_PLAYER_TURN, budget=1800)
-        game_state = (
-            await capture_battle()
-            if capture_battle is not None
-            else await capture_game_state(bridge, rom_path=rom_path)
-        )
+
+        async def capture() -> GameState:
+            return (
+                await capture_battle()
+                if capture_battle is not None
+                else await capture_game_state(bridge, rom_path=rom_path)
+            )
+
+        game_state = await capture()
         startup_memory = await bridge.read_memory_snapshot(
             [(BATTLE_MAP_ID_ADDRESS, 1), (0x03003FED, 1)]
         )
@@ -653,10 +658,79 @@ async def boot_fixed_versus_match(
         _verify_playable_state(
             game_state, loaded_map_id, selected_map, co_ids, match_rules, weather_mode, team_ids
         )
+        # The optional shared grant adds to the observed balances only after the
+        # income-derived boundary passed verification, so day-one income already
+        # paid to Red survives the grant; later turns keep accumulating income.
+        game_state = await _apply_initial_funds(bridge, game_state, match_rules, capture)
         ready = await observe()
         await checkpoint("player-one-ready", ready)
 
     return ColdBootResult(game_state, loaded_map_id, tuple(events))
+
+
+def _validate_initial_funds(match_rules: MatchRules, player_count: int) -> None:
+    """Reject grants targeting slots outside the match before any memory write."""
+    grant = match_rules.initial_funds
+    if grant is not None and any(
+        int(slot.value.rsplit("_", 1)[1]) > player_count for slot in grant.slots
+    ):
+        raise ColdBootError("Initial funds grant targets a slot outside the configured players")
+
+
+def _funds_address(slot: PlayerSlot) -> int:
+    return PLAYER_BASE + int(slot.value.rsplit("_", 1)[1]) * PLAYER_STRIDE
+
+
+def _observed_funds(state: GameState) -> dict[int, int]:
+    if state.battle.status is not ValueStatus.AVAILABLE or state.battle.value is None:
+        raise ColdBootError("Battle state is unavailable while verifying the initial funds grant")
+    return {player.slot: player.funds for player in state.battle.value.players}
+
+
+async def _apply_initial_funds(
+    bridge: LuaBridgeClient,
+    game_state: GameState,
+    match_rules: MatchRules,
+    capture: Callable[[], Awaitable[GameState]],
+) -> GameState:
+    """Add the grant amount to the observed starting balances, then verify the write.
+
+    Adding instead of overwriting preserves any day-one income already paid at
+    the playable boundary (Red is paid first; other slots are paid when their
+    own turn starts). This is the only setup-time memory write outside the
+    isolated late-unlock probe; arbitrary-memory-writes-as-gameplay remains
+    unsupported. Any mismatch fails the start as recovery-required instead of
+    corrupting play.
+    """
+    grant = match_rules.initial_funds
+    if grant is None:
+        return game_state
+    before = _observed_funds(game_state)
+    for slot in grant.slots:
+        slot_number = int(slot.value.rsplit("_", 1)[1])
+        written = await bridge.request(
+            "write_memory",
+            address=_funds_address(slot),
+            bytes=list((before[slot_number] + grant.amount).to_bytes(4, "little")),
+        )
+        if written.get("written") != 4:
+            raise ColdBootError(f"Initial funds write for {slot.value} was not confirmed")
+    observed_state = await capture()
+    observed = _observed_funds(observed_state)
+    if set(observed) != set(before):
+        raise ColdBootError(
+            f"Active slots changed while verifying the initial funds grant: "
+            f"expected {sorted(before)}, observed {sorted(observed)}"
+        )
+    for slot_number, previous in before.items():
+        granted = PlayerSlot(f"slot_{slot_number}") in grant.slots
+        expected = previous + grant.amount if granted else previous
+        if observed[slot_number] != expected:
+            raise ColdBootError(
+                f"Initial funds grant did not take effect for slot_{slot_number}: "
+                f"expected {expected}, observed {observed[slot_number]}"
+            )
+    return observed_state
 
 
 async def _select_setup_co(

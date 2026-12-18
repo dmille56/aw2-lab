@@ -675,6 +675,18 @@
                   9000,
                   9500
                 ],
+                "initial_funds": {
+                  "contract_version": 1,
+                  "maximum": 9999990,
+                  "minimum": 0,
+                  "slots": [
+                    "slot_1",
+                    "slot_2",
+                    "slot_3",
+                    "slot_4"
+                  ],
+                  "step": 10
+                },
                 "weather": [
                   "clear",
                   "rain",
@@ -689,6 +701,7 @@
                 "day_limit": 30,
                 "fog": false,
                 "income_per_property": 1000,
+                "initial_funds": null,
                 "weather": "clear"
               },
               "team_ids": [
@@ -731,6 +744,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -769,6 +783,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -807,6 +822,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -845,6 +861,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -883,6 +900,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -921,6 +939,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -959,6 +978,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -997,6 +1017,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1035,6 +1056,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1073,6 +1095,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1111,6 +1134,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1149,6 +1173,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1187,6 +1212,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1225,6 +1251,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1263,6 +1290,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1301,6 +1329,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1339,6 +1368,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1377,6 +1407,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1415,6 +1446,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1453,6 +1485,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1491,6 +1524,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1529,6 +1563,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1567,6 +1602,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1605,6 +1641,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1643,6 +1680,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1681,6 +1719,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1719,6 +1758,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1757,6 +1797,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1795,6 +1836,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1833,6 +1875,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1871,6 +1914,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1909,6 +1953,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1947,6 +1992,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -1985,6 +2031,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2023,6 +2070,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2061,6 +2109,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2099,6 +2148,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2137,6 +2187,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2175,6 +2226,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2213,6 +2265,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2251,6 +2304,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2289,6 +2343,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2327,6 +2382,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2365,6 +2421,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2403,6 +2460,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2441,6 +2499,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2479,6 +2538,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2517,6 +2577,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2555,6 +2616,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2593,6 +2655,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2631,6 +2694,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2669,6 +2733,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2707,6 +2772,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2745,6 +2811,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2783,6 +2850,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2821,6 +2889,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2859,6 +2928,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2897,6 +2967,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2935,6 +3006,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -2973,6 +3045,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3011,6 +3084,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3049,6 +3123,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3087,6 +3162,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3125,6 +3201,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3163,6 +3240,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3201,6 +3279,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3239,6 +3318,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3277,6 +3357,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3315,6 +3396,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3353,6 +3435,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3391,6 +3474,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3429,6 +3513,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3475,6 +3560,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3521,6 +3607,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3567,6 +3654,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3621,6 +3709,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3675,6 +3764,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3729,6 +3819,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3783,6 +3874,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3837,6 +3929,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3883,6 +3976,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3929,6 +4023,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -3975,6 +4070,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4021,6 +4117,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4067,6 +4164,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4113,6 +4211,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4159,6 +4258,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4205,6 +4305,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4251,6 +4352,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4297,6 +4399,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4343,6 +4446,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4389,6 +4493,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4435,6 +4540,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4481,6 +4587,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4527,6 +4634,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4573,6 +4681,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4619,6 +4728,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4665,6 +4775,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4711,6 +4822,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4757,6 +4869,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4803,6 +4916,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4849,6 +4963,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4895,6 +5010,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4941,6 +5057,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -4995,6 +5112,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -5049,6 +5167,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -5103,6 +5222,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -5157,6 +5277,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -5211,6 +5332,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -5265,6 +5387,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -5319,6 +5442,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -5373,6 +5497,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -5427,6 +5552,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -5481,6 +5607,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -5535,6 +5662,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -5589,6 +5717,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -5643,6 +5772,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -5697,6 +5827,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -5751,6 +5882,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -5805,6 +5937,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -5859,6 +5992,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -5913,6 +6047,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -5967,6 +6102,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -6021,6 +6157,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -6075,6 +6212,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -6129,6 +6267,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -6183,6 +6322,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -6237,6 +6377,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -6291,6 +6432,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -6337,6 +6479,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -6383,6 +6526,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -6429,6 +6573,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -6475,6 +6620,7 @@
                     "day_limit": 30,
                     "fog": false,
                     "income_per_property": 1000,
+                    "initial_funds": null,
                     "weather": "clear"
                   }
                 },
@@ -7575,6 +7721,18 @@
                 9000,
                 9500
               ],
+              "initial_funds": {
+                "contract_version": 1,
+                "maximum": 9999990,
+                "minimum": 0,
+                "slots": [
+                  "slot_1",
+                  "slot_2",
+                  "slot_3",
+                  "slot_4"
+                ],
+                "step": 10
+              },
               "weather": [
                 "clear",
                 "rain",
@@ -7592,6 +7750,7 @@
               "day_limit": 30,
               "fog": false,
               "income_per_property": 1000,
+              "initial_funds": null,
               "weather": "clear"
             }
           },
@@ -7671,6 +7830,7 @@
                 "day_limit": 30,
                 "fog": false,
                 "income_per_property": 1000,
+                "initial_funds": null,
                 "weather": "clear"
               }
             }
@@ -8425,6 +8585,85 @@
         ],
         "title": "IdentityStatus",
         "type": "string"
+      },
+      "InitialFundsGrant": {
+        "additionalProperties": false,
+        "description": "One shared fund amount added to selected slots at match start.\n\nThe grant is added on top of the observed starting balances after cold-boot\nincome verification, preserving any day-one income already paid; the\nper-turn income rule keeps accumulating normally.",
+        "properties": {
+          "amount": {
+            "maximum": 9999990,
+            "minimum": 0,
+            "multipleOf": 10,
+            "title": "Amount",
+            "type": "integer"
+          },
+          "contract_version": {
+            "const": 1,
+            "default": 1,
+            "title": "Contract Version",
+            "type": "integer"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerSlot"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Slots",
+            "type": "array"
+          }
+        },
+        "required": [
+          "amount",
+          "slots"
+        ],
+        "title": "InitialFundsGrant",
+        "type": "object"
+      },
+      "InitialFundsOptions": {
+        "additionalProperties": false,
+        "description": "Advertised shape of the optional shared starting-funds grant.",
+        "properties": {
+          "contract_version": {
+            "const": 1,
+            "default": 1,
+            "title": "Contract Version",
+            "type": "integer"
+          },
+          "maximum": {
+            "const": 9999990,
+            "default": 9999990,
+            "title": "Maximum",
+            "type": "integer"
+          },
+          "minimum": {
+            "const": 0,
+            "default": 0,
+            "title": "Minimum",
+            "type": "integer"
+          },
+          "slots": {
+            "default": [
+              "slot_1",
+              "slot_2",
+              "slot_3",
+              "slot_4"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/PlayerSlot"
+            },
+            "title": "Slots",
+            "type": "array"
+          },
+          "step": {
+            "const": 10,
+            "default": 10,
+            "title": "Step",
+            "type": "integer"
+          }
+        },
+        "title": "InitialFundsOptions",
+        "type": "object"
       },
       "InvitationReference": {
         "additionalProperties": false,
@@ -10351,6 +10590,17 @@
             "title": "Income Per Property",
             "type": "integer"
           },
+          "initial_funds": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InitialFundsGrant"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "weather": {
             "enum": [
               "clear",
@@ -10576,6 +10826,21 @@
             },
             "title": "Income Per Property",
             "type": "array"
+          },
+          "initial_funds": {
+            "$ref": "#/components/schemas/InitialFundsOptions",
+            "default": {
+              "contract_version": 1,
+              "maximum": 9999990,
+              "minimum": 0,
+              "slots": [
+                "slot_1",
+                "slot_2",
+                "slot_3",
+                "slot_4"
+              ],
+              "step": 10
+            }
           },
           "weather": {
             "default": [

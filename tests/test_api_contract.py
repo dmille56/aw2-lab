@@ -33,6 +33,7 @@ from aw2_lab.api_contract import (
     SlotAuthorization,
     StateResponse,
     configuration_from_controller,
+    default_players,
     summary_from_controller,
 )
 from aw2_lab.api_validation import (
@@ -51,6 +52,7 @@ from aw2_lab.match_contract import (
     ErrorBody,
     ErrorCode,
     FixedMatchConfiguration,
+    InitialFundsGrant,
     MatchLifecycle,
     MatchRules,
     MatchSummary,
@@ -572,6 +574,90 @@ def test_rule_options_advertise_supported_selector_values() -> None:
     assert options.co_powers == (True, False)
     assert options.weather == ("clear", "rain", "snow", "random")
     assert options.fog == (False, True)
+    assert (options.initial_funds.minimum, options.initial_funds.maximum) == (0, 9_999_990)
+    assert options.initial_funds.step == 10
+    assert options.initial_funds.slots == tuple(PlayerSlot)
+
+
+def initial_funds_configuration(map_id: str, grant: dict) -> MatchConfiguration:
+    count = {"bean_island": 2, "poem_cape": 3, "coil_range": 4}[map_id]
+    return MatchConfiguration(
+        map_id=map_id,
+        players=default_players(count),
+        rules=RuleConfiguration.model_validate(dict(profile()["rules"], initial_funds=grant)),
+    )
+
+
+@pytest.mark.parametrize(
+    ("map_id", "grant"),
+    [
+        ("bean_island", {"amount": 5000, "slots": ["slot_1"]}),
+        ("bean_island", {"amount": 10000, "slots": ["slot_1", "slot_2"]}),
+        ("bean_island", {"amount": 0, "slots": ["slot_2"]}),
+        ("poem_cape", {"amount": 3000, "slots": ["slot_2", "slot_3"]}),
+        ("coil_range", {"amount": 9_999_990, "slots": ["slot_1", "slot_2", "slot_3", "slot_4"]}),
+    ],
+)
+def test_initial_funds_grants_round_trip_through_controller(map_id: str, grant: dict) -> None:
+    configuration = initial_funds_configuration(map_id, grant)
+    expected = InitialFundsGrant.model_validate(grant)
+    assert configuration.rules.initial_funds == expected
+    assert MatchConfiguration.model_validate_json(configuration.model_dump_json()) == configuration
+    durable = configuration_to_controller(configuration)
+    assert durable.rules.initial_funds == expected
+    assert configuration_from_controller(durable) == configuration
+    assert "configurable_initial_funds_grants" in Capabilities().supported_features
+
+
+@pytest.mark.parametrize(
+    "amount", [-10, -1, 5, 999, 9_999_995, 10_000_000, True, False, "5000", 5000.0, None]
+)
+def test_malformed_initial_funds_amounts_are_invalid(amount: object) -> None:
+    with pytest.raises(ValidationError):
+        InitialFundsGrant.model_validate({"amount": amount, "slots": ["slot_1"]})
+
+
+@pytest.mark.parametrize(
+    "slots", [[], ["slot_1", "slot_1"], ["slot_0"], ["slot_5"], "slot_1", None, [1], [True]]
+)
+def test_malformed_initial_funds_slots_are_invalid(slots: object) -> None:
+    with pytest.raises(ValidationError):
+        InitialFundsGrant.model_validate({"amount": 100, "slots": slots})
+
+
+def test_initial_funds_slots_must_be_a_subset_of_the_configured_players() -> None:
+    configuration = initial_funds_configuration(
+        "bean_island", {"amount": 1000, "slots": ["slot_1", "slot_3"]}
+    )
+    with pytest.raises(ContractValidationError) as caught:
+        validate_configuration(configuration)
+    assert caught.value.body.code is ErrorCode.INVALID_REQUEST
+    assert caught.value.body.details["field"] == "configuration.rules.initial_funds.slots"
+
+
+def test_initial_funds_error_paths_use_safe_field_names() -> None:
+    with pytest.raises(ValidationError) as caught:
+        RuleConfiguration.model_validate(
+            dict(profile()["rules"], initial_funds={"amount": 5, "slots": []})
+        )
+    error = validation_error(caught.value)
+    assert error.response.error.details["field_1"] == "initial_funds.amount"
+
+
+def test_omitted_initial_funds_defaults_to_the_income_behavior() -> None:
+    rules = profile()["rules"]
+    assert rules["initial_funds"] is None
+    assert VERIFIED_CONFIGURATION.rules.initial_funds is None
+    stored = FixedMatchConfiguration().model_dump(mode="json")
+    # Persisted documents written before the grant existed never carry the field.
+    del stored["rules"]["initial_funds"]
+    legacy = FixedMatchConfiguration.model_validate_json(json.dumps(stored))
+    assert legacy.rules.initial_funds is None
+    assert configuration_from_controller(legacy).rules.initial_funds is None
+    del rules["initial_funds"]
+    assert (
+        MatchConfiguration.model_validate(dict(profile(), rules=rules)).rules.initial_funds is None
+    )
 
 
 def test_fog_configuration_round_trips_and_observations_are_omniscient() -> None:

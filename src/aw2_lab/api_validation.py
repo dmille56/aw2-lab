@@ -71,6 +71,19 @@ def validate_configuration(configuration: MatchConfiguration) -> MatchConfigurat
             "Configuration requires matching map player count, fixed slot colors, external controls, and at least two teams",
             field="configuration",
         )
+    initial_funds = configuration.rules.initial_funds
+    if initial_funds is not None:
+        configured = {player.slot for player in configuration.players}
+        if (
+            not initial_funds.slots
+            or len(set(initial_funds.slots)) != len(initial_funds.slots)
+            or any(slot.value not in configured for slot in initial_funds.slots)
+        ):
+            raise ContractValidationError(
+                ErrorCode.INVALID_REQUEST,
+                "Initial funds slots must be a non-empty unique subset of the configured players",
+                field="configuration.rules.initial_funds.slots",
+            )
     return configuration
 
 
@@ -98,6 +111,7 @@ def configuration_to_controller(configuration: MatchConfiguration) -> FixedMatch
             fog=configuration.rules.fog,
             co_powers=configuration.rules.co_powers,
             starting_weather=configuration.rules.weather,
+            initial_funds=configuration.rules.initial_funds,
         ),
     )
 
@@ -179,6 +193,9 @@ _SAFE_FIELDS = frozenset(
         "day_limit",
         "capture_limit",
         "co_powers",
+        "initial_funds",
+        "amount",
+        "slots",
         "display_name",
         "invitation_token",
         "expires_in_seconds",

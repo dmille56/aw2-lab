@@ -139,6 +139,25 @@ def optional_limit(value: str) -> int | None:
     return None if value == "none" else int(value)
 
 
+def initial_funds_amount(value: str) -> int:
+    result = int(value)
+    if not 0 <= result <= 9_999_990 or result % 10:
+        raise argparse.ArgumentTypeError("must be 0–9,999,990 in multiples of 10")
+    return result
+
+
+def initial_funds_slots(value: str) -> tuple[PlayerSlot, ...]:
+    try:
+        slots = tuple(PlayerSlot(item.strip()) for item in value.split(",") if item.strip())
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            "use a comma-separated list such as slot_1,slot_3"
+        ) from None
+    if not slots or len(set(slots)) != len(slots):
+        raise argparse.ArgumentTypeError("list each slot at most once")
+    return slots
+
+
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(
         prog="aw2-lab play",
@@ -164,6 +183,20 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--capture-limit", type=optional_limit, default=None, help="12–27 or none")
     result.add_argument("--fog", action=argparse.BooleanOptionalAction, default=False)
     result.add_argument("--co-powers", action=argparse.BooleanOptionalAction, default=True)
+    result.add_argument(
+        "--initial-funds",
+        type=initial_funds_amount,
+        metavar="AMOUNT",
+        default=None,
+        help="shared starting funds (0–9,999,990, multiples of 10) for the selected slots",
+    )
+    result.add_argument(
+        "--initial-funds-slots",
+        type=initial_funds_slots,
+        metavar="SLOTS",
+        default=None,
+        help="comma-separated slots receiving --initial-funds (default: all players)",
+    )
     add_runtime_arguments(result)
     result.add_argument(
         "--run-dir", type=Path, help="new private directory; existing directories are never reused"
@@ -306,6 +339,14 @@ def configuration(args: argparse.Namespace) -> MatchConfiguration:
         capture_limit=args.capture_limit,
         co_powers=args.co_powers,
     )
+    if args.initial_funds is not None or args.initial_funds_slots is not None:
+        if args.initial_funds is None:
+            raise PlayError("--initial-funds-slots requires --initial-funds")
+        grant_slots = args.initial_funds_slots or slots_for(player_count)
+        data["rules"]["initial_funds"] = {
+            "amount": args.initial_funds,
+            "slots": [slot.value for slot in grant_slots],
+        }
     return validate_configuration(MatchConfiguration.model_validate(data))
 
 

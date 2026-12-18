@@ -77,7 +77,10 @@ Public Pydantic models live in `aw2_lab.match_contract`. Every contract document
 contains `contract_version: 1`; unknown fields are rejected. A breaking change
 requires a new contract version and explicit compatibility policy. Additive
 fields require a documented compatibility decision and generated-client schema
-checks. Game-state decoder schema versions and unit-identity metadata versions
+checks. The optional `rules.initial_funds` grant follows that policy: it is an
+additive `null`-defaulted field, older durable documents parse as no grant, and
+the create-match retry fingerprint drops the field while it is absent so
+retries persisted before the grant existed keep their original fingerprint. Game-state decoder schema versions and unit-identity metadata versions
 remain separate from this API contract version.
 
 The saved replay thinking endpoints keep contract version 1. The generated

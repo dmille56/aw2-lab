@@ -299,9 +299,51 @@ def test_configuration_and_invalid_combinations():
         ["pvp", "--map", "not_a_catalog_map"],
         ["pvp", "--port", "99999"],
         ["pvp", "--ai-turn-timeout", "nan"],
+        ["pvp", "--initial-funds", "5"],
+        ["pvp", "--initial-funds", "9999999990"],
+        ["pvp", "--initial-funds-slots", "slot_5"],
+        ["pvp", "--initial-funds-slots", "slot_1,slot_1"],
     ):
         with pytest.raises(SystemExit):
             play.parser().parse_args(flags)
+
+
+def test_initial_funds_flags_reach_the_rule_configuration():
+    args = play.parser().parse_args(
+        [
+            "pvp",
+            "--map",
+            "pipe_maze",
+            "--initial-funds",
+            "5000",
+            "--initial-funds-slots",
+            "slot_1,slot_3",
+        ]
+    )
+    config = play.configuration(args)
+    assert config.rules.initial_funds is not None
+    assert config.rules.initial_funds.amount == 5000
+    assert config.rules.initial_funds.slots == (PlayerSlot.SLOT_1, PlayerSlot.SLOT_3)
+
+
+def test_initial_funds_default_and_zero_grant():
+    config = play.configuration(play.parser().parse_args(["pvp", "--initial-funds", "0"]))
+    assert config.rules.initial_funds is not None
+    assert config.rules.initial_funds.amount == 0
+    assert config.rules.initial_funds.slots == tuple(play.slots_for(2))
+    plain = play.configuration(play.parser().parse_args(["pvp"]))
+    assert plain.rules.initial_funds is None
+
+
+def test_initial_funds_rejects_missing_funds_and_unknown_player_slots():
+    slots_without_amount = play.parser().parse_args(["pvp", "--initial-funds-slots", "slot_1"])
+    with pytest.raises(play.PlayError, match="requires --initial-funds"):
+        play.configuration(slots_without_amount)
+    too_many_slots = play.parser().parse_args(
+        ["pvp", "--map", "bean_island", "--initial-funds", "100", "--initial-funds-slots", "slot_3"]
+    )
+    with pytest.raises(ValueError):
+        play.configuration(too_many_slots)
 
 
 @pytest.mark.parametrize("map_id,count", [("bean_island", 2), ("pipe_maze", 4)])

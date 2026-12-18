@@ -80,7 +80,7 @@ class RuntimeBridge(MemoryBridge):
         return {"written": len(values)}
 
 
-async def setup(memory, tmp_path, *, joins=2, boot=None, map_id="bean_island"):
+async def setup(memory, tmp_path, *, joins=2, boot=None, map_id="bean_island", configuration=None):
     auth = AuthorizationService(tmp_path / "auth.json", token("o"))
     journal = JsonlCommandJournal(tmp_path / "commands.jsonl")
     store = CheckpointStore(tmp_path / "checkpoints")
@@ -89,6 +89,7 @@ async def setup(memory, tmp_path, *, joins=2, boot=None, map_id="bean_island"):
 
     async def boot_match(*args, **kwargs):
         bridge.boot_calls = getattr(bridge, "boot_calls", 0) + 1
+        bridge.boot_kwargs = kwargs
         assert kwargs["map_id"] == map_id
         if boot is not None:
             await boot()
@@ -114,7 +115,8 @@ async def setup(memory, tmp_path, *, joins=2, boot=None, map_id="bean_island"):
         operator,
         CreateMatchRequest(
             request_id=uuid4(),
-            configuration=VERIFIED_CONFIGURATION.model_copy(update={"map_id": map_id}),
+            configuration=configuration
+            or VERIFIED_CONFIGURATION.model_copy(update={"map_id": map_id}),
         ),
     )
     for index, slot in enumerate(PlayerSlot):
@@ -1144,3 +1146,127 @@ async def test_start_uses_selected_map_and_checkpoints_it(memory, tmp_path):
         assert manifest.match.configuration.map_id == "crater_isle"
     finally:
         await public.controller.stop()
+
+
+@run_async_test
+async def test_start_passes_the_initial_funds_grant_to_cold_boot(memory, tmp_path):
+    from aw2_lab.match_contract import InitialFundsGrant
+
+    grant = InitialFundsGrant(amount=5000, slots=(PlayerSlot.SLOT_1, PlayerSlot.SLOT_2))
+    configuration = VERIFIED_CONFIGURATION.model_copy(
+        update={"rules": VERIFIED_CONFIGURATION.rules.model_copy(update={"initial_funds": grant})}
+    )
+    _runtime, public, match_id, operator, bridge = await setup(
+        memory, tmp_path, configuration=configuration
+    )
+    try:
+        receipt = await public.start(operator, match_id, start_request())
+        result = await public.wait_for_command(operator, match_id, receipt.command_id, timeout=2)
+        assert result.status is CommandStatus.COMPLETED, result.error
+        assert bridge.boot_kwargs["match_rules"].initial_funds == grant
+    finally:
+        await public.controller.stop()
+
+
+class FundsWriteBridge:
+    """Record setup-time memory writes against the synthetic EWram buffer."""
+
+    def __init__(self, memory, *, apply=True, confirmed=True):
+        self.memory = memory
+        self.writes: list[dict] = []
+        self.apply = apply
+        self.confirmed = confirmed
+
+    async def request(self, operation, *, address, bytes):
+        assert operation == "write_memory"
+        self.writes.append({"address": address, "bytes": list(bytes)})
+        if not self.confirmed:
+            return {"written": 0}
+        if self.apply:
+            _, ewram, _ = self.memory
+            offset = address - 0x02000000
+            ewram[offset : offset + len(bytes)] = bytearray(bytes)
+        return {"written": len(bytes)}
+
+
+def test_apply_initial_funds_adds_to_balances_preserving_income(memory):
+    from struct import pack_into
+
+    from test_state_validation import snapshot
+
+    from aw2_lab.cold_boot import _apply_initial_funds
+    from aw2_lab.match_contract import InitialFundsGrant, MatchRules, PlayerSlot
+    from aw2_lab.state_decoder import decode_snapshot
+
+    # Red already holds its day-one income at the playable boundary.
+    pack_into("<I", memory[1], 0x23284 + 0x3C, 1000)
+    pack_into("<I", memory[1], 0x23284 + 2 * 0x3C, 7000)
+    initial = decode_snapshot(snapshot(memory))
+    rules = MatchRules(initial_funds=InitialFundsGrant(amount=5000, slots=(PlayerSlot.SLOT_1,)))
+    bridge = FundsWriteBridge(memory)
+
+    async def capture():
+        return decode_snapshot(snapshot(memory))
+
+    result = asyncio.run(_apply_initial_funds(bridge, initial, rules, capture))
+    assert bridge.writes == [
+        {"address": 0x02023284 + 0x3C, "bytes": list((6000).to_bytes(4, "little"))}
+    ]
+    assert {player.slot: player.funds for player in result.battle.value.players} == {
+        1: 6000,
+        2: 7000,
+    }
+
+
+def test_apply_initial_funds_is_a_noop_without_a_grant(memory):
+    from test_state_validation import snapshot
+
+    from aw2_lab.cold_boot import _apply_initial_funds
+    from aw2_lab.match_contract import MatchRules
+    from aw2_lab.state_decoder import decode_snapshot
+
+    initial = decode_snapshot(snapshot(memory))
+    bridge = FundsWriteBridge(memory)
+
+    async def capture():
+        return decode_snapshot(snapshot(memory))
+
+    result = asyncio.run(_apply_initial_funds(bridge, initial, MatchRules(), capture))
+    assert result is initial
+    assert bridge.writes == []
+
+
+def test_initial_funds_grants_are_validated_against_the_player_count():
+    from aw2_lab.cold_boot import _validate_initial_funds
+    from aw2_lab.match_contract import InitialFundsGrant, MatchRules, PlayerSlot
+
+    two_player = MatchRules(initial_funds=InitialFundsGrant(amount=100, slots=(PlayerSlot.SLOT_2,)))
+    _validate_initial_funds(MatchRules(), 2)
+    _validate_initial_funds(two_player, 2)
+    outside = MatchRules(
+        initial_funds=InitialFundsGrant(amount=100, slots=(PlayerSlot.SLOT_1, PlayerSlot.SLOT_3))
+    )
+    with pytest.raises(ColdBootError, match="outside the configured players"):
+        _validate_initial_funds(outside, 2)
+
+
+@pytest.mark.parametrize(
+    ("case", "apply", "confirmed"),
+    [("unconfirmed_write", True, False), ("write_not_observed", False, True)],
+)
+def test_apply_initial_funds_failures_raise_cold_boot_error(memory, case, apply, confirmed):
+    from test_state_validation import snapshot
+
+    from aw2_lab.cold_boot import ColdBootError, _apply_initial_funds
+    from aw2_lab.match_contract import InitialFundsGrant, MatchRules, PlayerSlot
+    from aw2_lab.state_decoder import decode_snapshot
+
+    initial = decode_snapshot(snapshot(memory))
+    rules = MatchRules(initial_funds=InitialFundsGrant(amount=5000, slots=(PlayerSlot.SLOT_2,)))
+    bridge = FundsWriteBridge(memory, apply=apply, confirmed=confirmed)
+
+    async def capture():
+        return decode_snapshot(snapshot(memory))
+
+    with pytest.raises(ColdBootError):
+        asyncio.run(_apply_initial_funds(bridge, initial, rules, capture))

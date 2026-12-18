@@ -102,6 +102,32 @@ CO_ID_VALUES: tuple[CoId, ...] = (
 )
 
 
+INITIAL_FUNDS_MINIMUM = 0
+INITIAL_FUNDS_MAXIMUM = 9_999_990
+INITIAL_FUNDS_STEP = 10
+
+
+class InitialFundsGrant(ContractModel):
+    """One shared fund amount added to selected slots at match start.
+
+    The grant is added on top of the observed starting balances after cold-boot
+    income verification, preserving any day-one income already paid; the
+    per-turn income rule keeps accumulating normally.
+    """
+
+    amount: Annotated[
+        int,
+        Field(strict=True, ge=INITIAL_FUNDS_MINIMUM, le=INITIAL_FUNDS_MAXIMUM, multiple_of=10),
+    ]
+    slots: Annotated[tuple[PlayerSlot, ...], Field(min_length=1, max_length=4)]
+
+    @model_validator(mode="after")
+    def validate_unique_slots(self) -> InitialFundsGrant:
+        if len(set(self.slots)) != len(self.slots):
+            raise ValueError("Initial funds slots must be unique")
+        return self
+
+
 class MatchRules(ContractModel):
     # Fog and weather are selected on the Versus Rules screen.
     day_limit: Annotated[int, Field(ge=1, le=99)] | None = 30
@@ -111,6 +137,8 @@ class MatchRules(ContractModel):
     co_powers: bool = True
     # Durable controller/checkpoint spelling; the public API adapter exposes `weather`.
     starting_weather: StartingWeather = "clear"
+    # Additive optional grant; absent means the normal income-derived balances.
+    initial_funds: InitialFundsGrant | None = None
 
 
 class FixedMatchConfiguration(ContractModel):
@@ -226,6 +254,7 @@ class Capabilities(ContractModel):
         "missile_silo_use",
         "fog_enabled_matches",
         "omniscient_trusted_client_observations",
+        "configurable_initial_funds_grants",
     )
     unsupported_features: tuple[str, ...] = (
         "multiple_active_matches",
