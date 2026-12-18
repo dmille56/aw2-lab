@@ -327,6 +327,33 @@ after the accepted scope was complete and is recorded in the
    maps, settings, results, runtime, and cost. Shared matchups show each run's
    win, draw, loss, and game counts and can be filtered by a common map.
 
+* Player-control follow-up
+
+** TODO Support the built-in AW2 computer AI
+   Allow humans and external AI models to play against AW2's native computer
+   AI in =aw2-lab play=, and allow the computer AI to enter tournaments as a
+   selectable competitor.
+
+*** TODO Support native computer-controlled seats in match setup and lifecycle
+    - [ ] Allow mixed external and computer-controlled seats, and verify the
+      selected controls in AW2.
+    - [ ] Handle automatic computer turns, settled state, turn handoffs,
+      match results, checkpoint recovery, and replays.
+    - [ ] Verify gameplay and turn handoffs with live headless and windowed
+      mGBA.
+
+*** TODO Allow native computer opponents in =aw2-lab play=
+    - [ ] Allow humans and external AI models to select a native computer
+      opponent, and show the computer-controlled seat in match views.
+    - [ ] Verify both human-versus-computer and model-versus-computer play.
+
+*** TODO Allow the native computer AI to enter tournaments
+    - [ ] Treat the computer AI as a selectable competitor with recorded
+      results, standings, and Elo based on authoritative AW2 outcomes.
+    - [ ] Record native AI inference cost as zero and support tournament
+      status, saved replays, and resume.
+    - [ ] Verify tournament games against external AI models in both seats.
+
 * Match viewing follow-up
 
 ** DONE Show the configured AI thinking level in match views
