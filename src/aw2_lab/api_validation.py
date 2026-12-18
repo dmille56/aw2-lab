@@ -19,6 +19,7 @@ from aw2_lab.match_contract import (
     ErrorResponse,
     FixedMatchConfiguration,
     MatchRules,
+    PlayerSlot,
 )
 
 # The supported two-player shape fixes assignments while accepting advertised COs and rules.
@@ -52,10 +53,8 @@ def validate_configuration(configuration: MatchConfiguration) -> MatchConfigurat
     colors = ("red", "blue", "green", "yellow")
     if (
         len(configuration.players) != MAPS_BY_ID[configuration.map_id].player_count
-        or any(
-            player.color != colors[index] or player.control != "external"
-            for index, player in enumerate(configuration.players)
-        )
+        or any(player.color != colors[index] for index, player in enumerate(configuration.players))
+        or all(player.control == "computer" for player in configuration.players)
         or any(
             player.team_id not in "abcd"[: len(configuration.players)]
             for player in configuration.players
@@ -68,7 +67,7 @@ def validate_configuration(configuration: MatchConfiguration) -> MatchConfigurat
     ):
         raise ContractValidationError(
             ErrorCode.UNSUPPORTED_FEATURE,
-            "Configuration requires matching map player count, fixed slot colors, external controls, and at least two teams",
+            "Configuration requires matching map player count, fixed slot colors, at least one externally controlled seat, and at least two teams",
             field="configuration",
         )
     initial_funds = configuration.rules.initial_funds
@@ -104,6 +103,11 @@ def configuration_to_controller(configuration: MatchConfiguration) -> FixedMatch
         else None,
         player_3_team=configuration.players[2].team_id if len(configuration.players) > 2 else "c",
         player_4_team=configuration.players[3].team_id if len(configuration.players) > 3 else "d",
+        computer_slots=tuple(
+            PlayerSlot(player.slot)
+            for player in configuration.players
+            if player.control == "computer"
+        ),
         rules=MatchRules(
             day_limit=configuration.rules.day_limit,
             starting_funds=configuration.rules.income_per_property,

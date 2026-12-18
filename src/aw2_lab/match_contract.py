@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Literal
@@ -155,8 +156,18 @@ class FixedMatchConfiguration(ContractModel):
     player_4_co: CoId | None = None
     player_3_team: Literal["a", "b", "c", "d"] = "c"
     player_4_team: Literal["a", "b", "c", "d"] = "d"
-    control: Literal["external_both"] = "external_both"
+    computer_slots: tuple[PlayerSlot, ...] = ()
     rules: MatchRules = MatchRules()
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_legacy_control(cls, value: object) -> object:
+        """Accept durable v1 documents whose sole control mode was external_both."""
+        if isinstance(value, Mapping) and "control" in value:
+            value = dict(value)
+            if value.pop("control") != "external_both" or value.get("computer_slots"):
+                raise ValueError("Unsupported legacy control selection")
+        return value
 
     @property
     def co_ids(self) -> tuple[CoId, ...]:
@@ -194,7 +205,23 @@ class FixedMatchConfiguration(ContractModel):
             raise ValueError("Teams must be selectable for the configured player count")
         if len(set(self.team_ids)) < 2:
             raise ValueError("A match requires at least two teams")
+        if len(set(self.computer_slots)) != len(self.computer_slots) or any(
+            slot not in self.player_slots for slot in self.computer_slots
+        ):
+            raise ValueError("Computer seats must be unique configured player slots")
+        if len(self.computer_slots) == len(self.co_ids):
+            raise ValueError("A match requires at least one externally controlled seat")
         return self
+
+    @property
+    def external_slots(self) -> tuple[PlayerSlot, ...]:
+        """Slots a client can join with a player claim, in slot order."""
+        return tuple(slot for slot in self.player_slots if slot not in self.computer_slots)
+
+    @property
+    def computer_slot_numbers(self) -> tuple[int, ...]:
+        """One-based bridge slot numbers driven by the built-in AW2 computer AI."""
+        return tuple(int(slot.value.rsplit("_", 1)[1]) for slot in self.computer_slots)
 
 
 class PlayerSlotState(ContractModel):
@@ -241,6 +268,7 @@ class Capabilities(ContractModel):
     supported_features: tuple[str, ...] = (
         "single_active_match",
         "two_to_four_external_players",
+        "native_computer_seats",
         "verified_versus_configuration_profiles",
         "map_selection",
         "structured_observation",
@@ -262,7 +290,6 @@ class Capabilities(ContractModel):
         "unresolved_unit_menu_actions",
         "custom_maps",
         "campaign_or_non_versus_modes",
-        "built_in_cpu_control",
         "unverified_player_assignments",
         "rule_values_or_combinations_outside_advertised_options",
         "automatic_unlocking_of_save_dependent_maps",

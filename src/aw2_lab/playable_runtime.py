@@ -140,6 +140,7 @@ class PlayableRuntime:
                 team_ids=summary.configuration.team_ids,
                 match_rules=summary.configuration.rules,
                 capture_battle=self._observe,
+                computer_slots=summary.configuration.computer_slot_numbers,
             )
         except ColdBootError as error:
             # Startup has already mutated the emulator. Preserve the safe menu

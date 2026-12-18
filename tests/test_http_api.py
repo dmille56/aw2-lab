@@ -88,7 +88,6 @@ async def test_creation_uses_advertised_profile_and_rejects_other_configurations
         for field, value in (
             ("color", "green"),
             ("team_id", "b"),
-            ("control", "computer"),
             ("co_id", "unknown_co"),
             ("slot", "slot_2"),
         ):
@@ -107,6 +106,10 @@ async def test_creation_uses_advertised_profile_and_rejects_other_configurations
                     dict(changed["players"][0], slot=f"slot_{index}", color=color)
                 )
             alternatives.append((changed, "unsupported_feature"))
+        changed = deepcopy(advertised)
+        for player in changed["players"]:
+            player["control"] = "computer"
+        alternatives.append((changed, "unsupported_feature"))
         changed = deepcopy(advertised)
         changed["map_id"] = "unknown_map"
         alternatives.append((changed, "invalid_request"))
@@ -150,6 +153,7 @@ async def test_creation_uses_advertised_profile_and_rejects_other_configurations
         selected = deepcopy(advertised)
         selected["players"][0]["co_id"] = "sami"
         selected["players"][1]["co_id"] = "nell"
+        selected["players"][1]["control"] = "computer"
         selected["rules"].update(
             income_per_property=2000,
             day_limit=20,
@@ -350,7 +354,7 @@ async def test_capabilities_are_public_and_match_access_requires_provisioning(
         assert document["supported_game_contract_versions"] == [1]
         assert document["supported_match_observation_schema_versions"] == [1]
         assert document["supported_game_state_schema_versions"] == [5]
-        assert document["supported_control_modes"] == ["external"]
+        assert document["supported_control_modes"] == ["external", "computer"]
         assert document["http_sse"]["implemented"] is True
         assert document["http_sse"]["available"] is False
         assert not any(

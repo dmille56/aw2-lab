@@ -424,7 +424,10 @@ class CapabilitiesResponse(ContractModel):
     supported_game_state_schema_versions: tuple[int, ...] = (GAME_STATE_SCHEMA_VERSION,)
     unsupported_features: tuple[str, ...] = MatchCapabilities().unsupported_features
     supported_player_counts: tuple[Literal[2], Literal[3], Literal[4]] = (2, 3, 4)
-    supported_control_modes: tuple[Literal["external"]] = ("external",)
+    supported_control_modes: tuple[Literal["external", "computer"], ...] = (
+        "external",
+        "computer",
+    )
     default_profile_id: Literal["bean_island_v1"] = "bean_island_v1"
     configuration_profiles: tuple[ConfigurationProfile, ...] = tuple(
         ConfigurationProfile(
@@ -452,6 +455,14 @@ class CapabilitiesResponse(ContractModel):
     )
     debug_enabled: bool = False
     limits: ApiLimits = ApiLimits()
+
+    @model_validator(mode="after")
+    def validate_control_modes(self) -> CapabilitiesResponse:
+        if not self.supported_control_modes or len(set(self.supported_control_modes)) != len(
+            self.supported_control_modes
+        ):
+            raise ValueError("Capabilities must advertise unique, non-empty control modes")
+        return self
 
 
 class ReadinessState(StrEnum):
@@ -483,12 +494,25 @@ def configuration_from_controller(configuration: FixedMatchConfiguration) -> Mat
         update={
             "map_id": configuration.map_id,
             "players": tuple(
-                player.model_copy(update={"co_id": co_id, "team_id": "abcd"[team]})
-                for player, co_id, team in zip(
-                    default_players(len(configuration.co_ids)),
-                    configuration.co_ids,
-                    configuration.team_ids,
-                    strict=True,
+                player.model_copy(
+                    update={
+                        "co_id": co_id,
+                        "team_id": "abcd"[team],
+                        "control": (
+                            "computer"
+                            if PlayerSlot(f"slot_{index}") in configuration.computer_slots
+                            else "external"
+                        ),
+                    }
+                )
+                for index, (player, co_id, team) in enumerate(
+                    zip(
+                        default_players(len(configuration.co_ids)),
+                        configuration.co_ids,
+                        configuration.team_ids,
+                        strict=True,
+                    ),
+                    start=1,
                 )
             ),
             "rules": RuleConfiguration.model_validate(rules),

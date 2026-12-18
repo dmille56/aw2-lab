@@ -53,6 +53,8 @@ class NavigationLimits:
     resolution_frame_budget: int = 6000
     resolution_wall_timeout: float = 60.0
     resolution_poll_frames: int = 30
+    cpu_resolution_frame_budget: int = 36_000
+    cpu_wall_timeout: float = 600.0
 
     def __post_init__(self) -> None:
         if not 1 <= self.frame_budget <= 36_000 or not 1 <= self.poll_frames <= 600:
@@ -62,10 +64,13 @@ class NavigationLimits:
             or not 1 <= self.input_gap_frames <= 60
             or not 1 <= self.resolution_frame_budget <= 36_000
             or not 1 <= self.resolution_poll_frames <= 600
+            or not 1 <= self.cpu_resolution_frame_budget <= 36_000
             or not math.isfinite(self.wall_timeout)
             or self.wall_timeout <= 0
             or not math.isfinite(self.resolution_wall_timeout)
             or self.resolution_wall_timeout <= 0
+            or not math.isfinite(self.cpu_wall_timeout)
+            or self.cpu_wall_timeout <= 0
         ):
             raise ValueError(
                 "input frame count and finite wall timeout must be positive and bounded"
@@ -316,9 +321,21 @@ class ActionNavigator:
                 description="the recognized battle command menu",
             )
 
-    async def confirm_end_turn(self, *, selected_menu: GameState | None = None) -> GameState:
-        """Activate End and wait for the opponent turn or a terminal result."""
-        async with self._bounded_operation(timeout=self.limits.resolution_wall_timeout):
+    async def confirm_end_turn(
+        self,
+        *,
+        selected_menu: GameState | None = None,
+        frame_budget: int | None = None,
+        wall_timeout: float | None = None,
+    ) -> GameState:
+        """Activate End and wait for the opponent turn or a terminal result.
+
+        Computer seats resolve automatic AI turns before the next external
+        dispatch boundary, so callers may raise the resolution budget.
+        """
+        async with self._bounded_operation(
+            timeout=self.limits.resolution_wall_timeout if wall_timeout is None else wall_timeout
+        ):
             self._begin("end_turn")
             state = (
                 selected_menu
@@ -352,7 +369,9 @@ class ActionNavigator:
                     or value.lifecycle.phase in _TERMINAL_PHASES
                 ),
                 description="the next player turn or a terminal match result",
-                frame_budget=self.limits.resolution_frame_budget,
+                frame_budget=(
+                    self.limits.resolution_frame_budget if frame_budget is None else frame_budget
+                ),
                 poll_frames=self.limits.resolution_poll_frames,
                 candidate_phases=_TERMINAL_PHASES | {LifecyclePhase.BATTLE_PLAYER_TURN},
             )
@@ -380,9 +399,21 @@ class ActionNavigator:
                 description="the recognized Yield confirmation",
             )
 
-    async def confirm_yield(self) -> GameState:
-        """Choose Yes on the typed Yield prompt and wait for a result boundary."""
-        async with self._bounded_operation(timeout=self.limits.resolution_wall_timeout):
+    async def confirm_yield(
+        self, *, frame_budget: int | None = None, wall_timeout: float | None = None
+    ) -> GameState:
+        """Choose Yes on the typed Yield prompt and wait for a result boundary.
+
+        Computer seats resolve automatic AI turns after a yield before the next
+        external dispatch boundary, so callers may raise the resolution budget.
+        If the yielding seat is the last external one and its team still has a
+        computer member, no further external boundary occurs: the wait instead
+        runs to a terminal phase, and a computer-only match that outlasts the
+        budget fails as recovery-required rather than resolving.
+        """
+        async with self._bounded_operation(
+            timeout=self.limits.resolution_wall_timeout if wall_timeout is None else wall_timeout
+        ):
             self._begin("confirm_yield")
             state = await self._observe()
             if (
@@ -428,7 +459,9 @@ class ActionNavigator:
                     )
                 ),
                 description="the recognized terminal result after Yield",
-                frame_budget=self.limits.resolution_frame_budget,
+                frame_budget=(
+                    self.limits.resolution_frame_budget if frame_budget is None else frame_budget
+                ),
                 poll_frames=self.limits.resolution_poll_frames,
             )
 

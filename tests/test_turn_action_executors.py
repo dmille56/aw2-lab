@@ -12,7 +12,7 @@ from pydantic import SecretStr
 from test_state_validation import memory as memory  # noqa: PLC0414 -- re-export pytest fixture
 from test_state_validation import snapshot
 
-from aw2_lab.action_navigation import ActionNavigator
+from aw2_lab.action_navigation import ActionNavigator, NavigationLimits
 from aw2_lab.end_turn_executor import EndTurnActionExecutor
 from aw2_lab.lifecycle import LifecyclePhase
 from aw2_lab.match_contract import (
@@ -90,6 +90,7 @@ def test_end_turn_verifies_next_player_and_new_day(
 
         def __init__(self) -> None:
             self.calls = []
+            self.limits = NavigationLimits()
 
         async def open_command_menu(self, *, settle_first):
             assert settle_first
@@ -101,9 +102,9 @@ def test_end_turn_verifies_next_player_and_new_day(
             self.calls.append(("navigate", item))
             return initial.game_state
 
-        async def confirm_end_turn(self, *, selected_menu):
+        async def confirm_end_turn(self, *, selected_menu, frame_budget=None, wall_timeout=None):
             assert selected_menu is initial.game_state
-            self.calls.append("confirm")
+            self.calls.append(("confirm", frame_budget, wall_timeout))
             return final_state
 
     navigator = FakeNavigator()
@@ -113,12 +114,67 @@ def test_end_turn_verifies_next_player_and_new_day(
         )
     )
 
-    assert navigator.calls == ["open", ("navigate", MenuItem.END), "confirm"]
+    # The fixture's slot 2 is a computer seat, so the extended CPU budget applies.
+    assert navigator.calls == [
+        "open",
+        ("navigate", MenuItem.END),
+        (
+            "confirm",
+            navigator.limits.cpu_resolution_frame_budget,
+            navigator.limits.cpu_wall_timeout,
+        ),
+    ]
     assert outcome.lifecycle is MatchLifecycle.PLAYABLE
     assert outcome.observation is not None
     result = outcome.observation.game_state.battle.value
     assert result is not None
     assert (result.active_player_slot, result.day) == (next_slot, next_day)
+
+
+def test_end_turn_accepts_same_player_next_day_boundary(memory) -> None:
+    # With the other seats computer-controlled, AW2 can wrap the turn back to
+    # the same human player on the next day.
+    tracker = MatchObservationTracker(uuid4())
+    initial = tracker.commit_boundary(decode_snapshot(snapshot(memory)))
+    battle = initial.game_state.battle.value
+    assert battle is not None
+    next_battle = replace(
+        battle,
+        day=battle.day + 1,
+        units=tuple(replace(unit, used_this_turn=False) for unit in battle.units),
+    )
+    final_state = _map_boundary(initial.game_state, initial.game_state.frame + 1, next_battle)
+
+    class FakeNavigator:
+        calls: list[object]
+
+        def __init__(self) -> None:
+            self.calls = []
+            self.limits = NavigationLimits()
+
+        async def open_command_menu(self, *, settle_first):
+            self.calls.append("open")
+            return initial.game_state
+
+        async def navigate_menu(self, item, *, opened_menu):
+            self.calls.append(("navigate", item))
+            return initial.game_state
+
+        async def confirm_end_turn(self, *, selected_menu, frame_budget=None, wall_timeout=None):
+            return final_state
+
+    outcome = asyncio.run(
+        EndTurnActionExecutor(cast(ActionNavigator, FakeNavigator()), tracker).execute(
+            _request(tracker.match_id, EndTurnAction()), initial
+        )
+    )
+    assert outcome.lifecycle is MatchLifecycle.PLAYABLE
+    result = outcome.observation.game_state.battle.value
+    assert result is not None
+    assert (result.active_player_slot, result.day) == (
+        battle.active_player_slot,
+        battle.day + 1,
+    )
 
 
 def test_surrender_commits_terminal_result_without_live_battle(memory) -> None:
@@ -152,6 +208,7 @@ def test_surrender_commits_terminal_result_without_live_battle(memory) -> None:
 
         def __init__(self) -> None:
             self.calls = []
+            self.limits = NavigationLimits()
 
         async def open_command_menu(self):
             self.calls.append("open")
@@ -162,8 +219,8 @@ def test_surrender_commits_terminal_result_without_live_battle(memory) -> None:
         async def open_yield_confirmation(self):
             self.calls.append("yield")
 
-        async def confirm_yield(self):
-            self.calls.append("yes")
+        async def confirm_yield(self, *, frame_budget=None, wall_timeout=None):
+            self.calls.append(("yes", frame_budget, wall_timeout))
             return result_state
 
     navigator = FakeNavigator()
@@ -173,7 +230,12 @@ def test_surrender_commits_terminal_result_without_live_battle(memory) -> None:
         )
     )
 
-    assert navigator.calls == ["open", ("navigate", MenuItem.YIELD), "yield", "yes"]
+    assert navigator.calls == [
+        "open",
+        ("navigate", MenuItem.YIELD),
+        "yield",
+        ("yes", navigator.limits.cpu_resolution_frame_budget, navigator.limits.cpu_wall_timeout),
+    ]
     assert outcome.lifecycle is MatchLifecycle.FINISHED
     assert outcome.observation is not None
     assert outcome.observation.identity_status is IdentityStatus.UNAVAILABLE

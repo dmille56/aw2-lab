@@ -43,7 +43,16 @@ class SurrenderActionExecutor:
         await self.navigator.open_command_menu()
         await self.navigator.navigate_menu(MenuItem.YIELD)
         await self.navigator.open_yield_confirmation()
-        result = await self.navigator.confirm_yield()
+        computer_seats = any(
+            player.control_type == 2 for player in observation.game_state.battle.value.players
+        )
+        if computer_seats:
+            result = await self.navigator.confirm_yield(
+                frame_budget=self.navigator.limits.cpu_resolution_frame_budget,
+                wall_timeout=self.navigator.limits.cpu_wall_timeout,
+            )
+        else:
+            result = await self.navigator.confirm_yield()
         if result.lifecycle.phase is LifecyclePhase.BATTLE_PLAYER_TURN:
             before = observation.game_state.battle.value
             after = result.battle.value

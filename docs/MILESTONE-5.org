@@ -334,13 +334,47 @@ after the accepted scope was complete and is recorded in the
    AI in =aw2-lab play=, and allow the computer AI to enter tournaments as a
    selectable competitor.
 
-*** TODO Support native computer-controlled seats in match setup and lifecycle
-    - [ ] Allow mixed external and computer-controlled seats, and verify the
+*** DONE Support native computer-controlled seats in match setup and lifecycle
+    Match configuration selects mixed human and native-computer seats with
+    =computer_slots=, and capabilities advertise the =computer= control mode.
+    Cold boot drives the AW2 control selectors and verifies the human/computer
+    assignments in decoded battle state before the first dispatch boundary.
+    Only external seats accept player claims and dispatch commands; computer
+    turns resolve automatically with extended resolution budgets before the
+    next external boundary, and activation, start, and checkpoint adoption
+    require every external seat to join. Verified with live headless and
+    windowed mGBA: =bean_island= with one computer seat and =four_corners=
+    with two computer seats, covering control verification, automatic CPU
+    turns, turn handoffs back to external seats, and checkpoint save/restore
+    of the computer seats (=tests/test_computer_seat_live_acceptance.py=).
+    - [X] Allow mixed external and computer-controlled seats, and verify the
       selected controls in AW2.
-    - [ ] Handle automatic computer turns, settled state, turn handoffs,
-      match results, checkpoint recovery, and replays.
-    - [ ] Verify gameplay and turn handoffs with live headless and windowed
+    - [X] Handle automatic computer turns, settled state, turn handoffs,
+      match results, checkpoint recovery, and replays. Replay recording is
+      inherited from the observation stream, which records computer turns
+      like any other seat.
+    - [X] Verify gameplay and turn handoffs with live headless and windowed
       mGBA.
+
+*** TODO Strengthen unit identity across automatic turns
+    =UnitIdentityTracker.reconcile()= retains a unit's identity when the
+    same RAM slot was active with the same unit type at the previous
+    reconciled boundary, and =MatchObservationTracker.commit_boundary=
+    reconciles only at validated boundaries. A unit destroyed and replaced
+    by a same-type unit in the same slot between two boundaries is
+    therefore attributed the destroyed unit's identity, because the
+    intermediate empty slot is never observed. This boundary-reconciliation
+    limit predates the computer-seat feature and also affects human turns;
+    native computer seats widen the exposure because automatic CPU turns
+    resolve inside =confirm_end_turn= without an intermediate boundary
+    commit. The triggering scenario (same-type replacement in the exact
+    freed slot within one window) is unverified against mGBA, so treat it
+    as low priority and separate from the computer-seat work.
+    - [ ] Confirm or deny the scenario in live mGBA: destroy a unit and
+      rebuild the same type so the freed slot is reused within one turn.
+    - [ ] If confirmed, track unit lifetimes during automatic turns with
+      intermediate observations, or invalidate identities whose continuity
+      cannot be established, in =src/aw2_lab/unit_identity.py=.
 
 *** TODO Allow native computer opponents in =aw2-lab play=
     - [ ] Allow humans and external AI models to select a native computer

@@ -597,7 +597,7 @@ class MatchController:
             or observation.revision != summary.revision
             or (
                 self.authorization is None
-                and set(credential_hashes) != set(summary.configuration.player_slots)
+                and set(credential_hashes) != set(summary.configuration.external_slots)
             )
         ):
             raise ValueError("Recovered match metadata is incomplete or inconsistent")
@@ -643,6 +643,10 @@ class MatchController:
             if slot not in record.summary.configuration.player_slots:
                 raise MatchControllerError(
                     ErrorCode.SLOT_UNAVAILABLE, "Player slot is not configured"
+                )
+            if slot in record.summary.configuration.computer_slots:
+                raise MatchControllerError(
+                    ErrorCode.SLOT_UNAVAILABLE, "The seat is computer-controlled"
                 )
             if slot in record.credentials:
                 raise MatchControllerError(ErrorCode.SLOT_UNAVAILABLE, "The player slot is taken")
@@ -709,12 +713,15 @@ class MatchController:
                     raise CommandRejected(
                         ErrorCode.INVALID_REQUEST, "Only a setup match can be activated"
                     )
+                external = record.summary.configuration.external_slots
                 if sum(
-                    slot.status is SlotStatus.JOINED for slot in self._summary(record).slots
-                ) != len(record.summary.configuration.player_slots):
+                    slot.status is SlotStatus.JOINED
+                    for slot in self._summary(record).slots
+                    if slot.slot in external
+                ) != len(external):
                     raise CommandRejected(
                         ErrorCode.SLOT_UNAVAILABLE,
-                        "All configured player slots must join before activation",
+                        "All externally controlled player slots must join before activation",
                     )
                 self._validate_observation(record, observation, require_advance=False)
                 if observation.action_readiness is not ActionReadiness.READY:
@@ -1267,9 +1274,13 @@ class MatchController:
                     raise MatchControllerError(
                         ErrorCode.INVALID_REQUEST, "Only a setup match can be started"
                     )
-                if any(slot.status is not SlotStatus.JOINED for slot in self._summary(match).slots):
+                if any(
+                    slot.status is not SlotStatus.JOINED
+                    for slot in self._summary(match).slots
+                    if slot.slot in match.summary.configuration.external_slots
+                ):
                     raise MatchControllerError(
-                        ErrorCode.SLOT_UNAVAILABLE, "All configured players must join before start"
+                        ErrorCode.SLOT_UNAVAILABLE, "All external players must join before start"
                     )
             if record.mutates_emulator:
                 match.summary = match.summary.model_copy(

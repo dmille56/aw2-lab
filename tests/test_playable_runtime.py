@@ -19,6 +19,7 @@ from aw2_lab.api_contract import (
     GameplayCommandRequest,
     IssueInvitationRequest,
     JoinSlotRequest,
+    MatchConfiguration,
     StartMatchRequest,
 )
 from aw2_lab.authorization import AuthorizationError, AuthorizationService
@@ -218,6 +219,26 @@ async def test_start_requires_operator_and_both_claims_before_input(memory, tmp_
         assert result.error.code is ErrorCode.SLOT_UNAVAILABLE
         assert not hasattr(bridge, "resets")
         assert runtime.store.current() is None
+    finally:
+        await public.controller.stop()
+
+
+@run_async_test
+async def test_computer_seat_starts_with_only_external_claims(memory, tmp_path):
+    data = VERIFIED_CONFIGURATION.model_dump(mode="json")
+    data["players"][1]["control"] = "computer"
+    configuration = MatchConfiguration.model_validate(data)
+    _runtime, public, match_id, operator, bridge = await setup(
+        memory, tmp_path, joins=1, configuration=configuration
+    )
+    try:
+        receipt = await public.start(operator, match_id, start_request())
+        result = await public.wait_for_command(operator, match_id, receipt.command_id, timeout=2)
+        assert result.status is CommandStatus.COMPLETED
+        assert bridge.boot_kwargs["computer_slots"] == (2,)
+        state = await public.state(operator, match_id)
+        assert state.summary.lifecycle is MatchLifecycle.PLAYABLE
+        assert state.summary.configuration.players[1].control == "computer"
     finally:
         await public.controller.stop()
 

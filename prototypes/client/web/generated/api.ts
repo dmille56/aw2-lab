@@ -6612,12 +6612,11 @@ export interface components {
             /**
              * Supported Control Modes
              * @default [
-             *       "external"
+             *       "external",
+             *       "computer"
              *     ]
              */
-            supported_control_modes: [
-                "external"
-            ];
+            supported_control_modes: ("external" | "computer")[];
             /**
              * Supported Game Contract Versions
              * @default [
@@ -6660,7 +6659,6 @@ export interface components {
              *       "unresolved_unit_menu_actions",
              *       "custom_maps",
              *       "campaign_or_non_versus_modes",
-             *       "built_in_cpu_control",
              *       "unverified_player_assignments",
              *       "rule_values_or_combinations_outside_advertised_options",
              *       "automatic_unlocking_of_save_dependent_maps",

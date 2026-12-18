@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import replace
+from datetime import UTC, datetime
 from functools import wraps
 from uuid import uuid4
 
@@ -15,8 +16,12 @@ from aw2_lab.match_contract import (
     CommandStatus,
     EndTurnAction,
     ErrorCode,
+    FixedMatchConfiguration,
     MatchLifecycle,
+    MatchSummary,
     PlayerSlot,
+    PlayerSlotState,
+    SlotStatus,
 )
 from aw2_lab.match_controller import (
     MatchController,
@@ -476,3 +481,39 @@ async def test_shutdown_reports_cancellation_deadline_and_ignores_late_outcome(m
     assert (await controller.command_status(match_id, running.command_id)).status is (
         CommandStatus.RECOVERY_REQUIRED
     )
+
+
+@run_async_test
+async def test_adopt_recovered_match_requires_only_external_slot_credentials(memory) -> None:
+    tracker = MatchObservationTracker(uuid4())
+    observation = make_observation(memory, tracker.match_id, tracker)
+    summary = MatchSummary(
+        match_id=tracker.match_id,
+        revision=observation.revision,
+        lifecycle=MatchLifecycle.PLAYABLE,
+        configuration=FixedMatchConfiguration(computer_slots=(PlayerSlot.SLOT_2,)),
+        slots=(
+            PlayerSlotState(slot=PlayerSlot.SLOT_1, status=SlotStatus.JOINED),
+            PlayerSlotState(slot=PlayerSlot.SLOT_2, status=SlotStatus.OPEN),
+        ),
+        created_at=datetime.now(UTC),
+    )
+
+    for hashes in (
+        {},
+        {PlayerSlot.SLOT_2: "a" * 64},
+        {PlayerSlot.SLOT_1: "a" * 64, PlayerSlot.SLOT_2: "b" * 64},
+    ):
+        controller = MatchController()
+        await controller.start()
+        with pytest.raises(ValueError, match="incomplete or inconsistent"):
+            await controller.adopt_recovered_match(summary, observation, hashes)
+        await controller.stop()
+
+    controller = MatchController()
+    await controller.adopt_recovered_match(summary, observation, {PlayerSlot.SLOT_1: "a" * 64})
+    await controller.start()
+    adopted = await controller.inspect_match(summary.match_id)
+    assert adopted.configuration.computer_slots == (PlayerSlot.SLOT_2,)
+    assert adopted.slots[1].status is SlotStatus.OPEN
+    await controller.stop()

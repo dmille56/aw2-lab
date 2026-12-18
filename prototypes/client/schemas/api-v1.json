@@ -6752,16 +6752,16 @@
           },
           "supported_control_modes": {
             "default": [
-              "external"
+              "external",
+              "computer"
             ],
-            "maxItems": 1,
-            "minItems": 1,
-            "prefixItems": [
-              {
-                "const": "external",
-                "type": "string"
-              }
-            ],
+            "items": {
+              "enum": [
+                "external",
+                "computer"
+              ],
+              "type": "string"
+            },
             "title": "Supported Control Modes",
             "type": "array"
           },
@@ -6828,7 +6828,6 @@
               "unresolved_unit_menu_actions",
               "custom_maps",
               "campaign_or_non_versus_modes",
-              "built_in_cpu_control",
               "unverified_player_assignments",
               "rule_values_or_combinations_outside_advertised_options",
               "automatic_unlocking_of_save_dependent_maps",

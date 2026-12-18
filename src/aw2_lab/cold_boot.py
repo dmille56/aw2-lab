@@ -132,6 +132,7 @@ async def boot_fixed_versus_match(
     late_versus_unlock: bool = False,
     fresh_roster: bool = False,
     capture_battle: Callable[[], Awaitable[GameState]] | None = None,
+    computer_slots: tuple[int, ...] = (),
 ) -> ColdBootResult:
     """Navigate from cartridge boot and verify the selected map at the first turn.
 
@@ -155,6 +156,12 @@ async def boot_fixed_versus_match(
         raise ColdBootError("Invalid map player count or team assignments")
     if any(co_id not in _CO_SETUP_INDEX for co_id in co_ids):
         raise ColdBootError("Requested CO selection is not recognized")
+    if len(set(computer_slots)) != len(computer_slots) or any(
+        slot not in range(1, len(co_ids) + 1) for slot in computer_slots
+    ):
+        raise ColdBootError("Computer seats must be unique configured player slots")
+    if len(computer_slots) == len(co_ids):
+        raise ColdBootError("A match requires at least one externally controlled seat")
     _validate_initial_funds(match_rules, len(co_ids))
     if fresh_roster and any(co_id not in _FRESH_SAVE_CO_SETUP_INDEX for co_id in co_ids):
         raise ColdBootError(
@@ -362,7 +369,9 @@ async def boot_fixed_versus_match(
                     f"observed {state.frame}"
                 )
 
-    async with asyncio.timeout(180):
+    # Computer opening turns play automatically and may take several animation
+    # cycles before the first external dispatch boundary.
+    async with asyncio.timeout(600 if computer_slots else 180):
         await bridge.connect()
         title = await wait_for(LifecyclePhase.TITLE)
         await checkpoint("title", title)
@@ -544,13 +553,20 @@ async def boot_fixed_versus_match(
 
         for index, co_id in enumerate(co_ids):
             teams = await focus_setup(index * 2 + 1)
-            if teams.player_controls[index] != 1:
-                if teams.player_controls[index] != 2:
+            desired_control = 2 if index + 1 in computer_slots else 1
+            observed_control = teams.player_controls[index]
+            if observed_control != desired_control:
+                if observed_control not in (1, 2):
                     raise ColdBootError("Unrecognized player control selector")
-                await tap(f"set-player-{index + 1}-external", _KEY_UP)
+                await tap(
+                    f"set-player-{index + 1}-{desired_control}",
+                    _KEY_UP if observed_control == 2 else _KEY_DOWN,
+                )
                 teams = await settle()
-                if teams.player_controls[index] != 1:
-                    raise ColdBootError("External player control was not selected")
+                if teams.player_controls[index] != desired_control:
+                    raise ColdBootError(
+                        f"Player {index + 1} control selector did not reach the requested value"
+                    )
             teams = await focus_setup(index * 2)
             teams = await _select_setup_co(
                 teams,
@@ -576,7 +592,13 @@ async def boot_fixed_versus_match(
                         or teams.setup[index] != expected
                     ):
                         raise ColdBootError("Team selector did not reach the expected team")
-        _verify_setup(teams, co_ids, team_ids, fresh_roster=fresh_roster or late_versus_unlock)
+        _verify_setup(
+            teams,
+            co_ids,
+            team_ids,
+            fresh_roster=fresh_roster or late_versus_unlock,
+            computer_slots=computer_slots,
+        )
         await checkpoint("teams-co-setup", teams)
 
         await tap("open-rules", _KEY_A)
@@ -640,7 +662,12 @@ async def boot_fixed_versus_match(
         _verify_rules(rules, match_rules)
         await checkpoint("verified-configurable-rules", rules)
         await tap("start-battle", _KEY_A)
-        await wait_for(LifecyclePhase.BATTLE_PLAYER_TURN, budget=1800)
+        # Computer opening turns play automatically and animation-heavy CPU turns
+        # can span thousands of frames before the first external dispatch boundary.
+        await wait_for(
+            LifecyclePhase.BATTLE_PLAYER_TURN,
+            budget=12_000 if computer_slots else 1800,
+        )
 
         async def capture() -> GameState:
             return (
@@ -656,11 +683,21 @@ async def boot_fixed_versus_match(
         loaded_map_id = startup_memory.ranges[0][0]
         weather_mode = startup_memory.ranges[1][0]
         _verify_playable_state(
-            game_state, loaded_map_id, selected_map, co_ids, match_rules, weather_mode, team_ids
+            game_state,
+            loaded_map_id,
+            selected_map,
+            co_ids,
+            match_rules,
+            weather_mode,
+            team_ids,
+            computer_slots=computer_slots,
         )
         # The optional shared grant adds to the observed balances only after the
         # income-derived boundary passed verification, so day-one income already
         # paid to Red survives the grant; later turns keep accumulating income.
+        # The grant lands at the first external dispatch boundary, so a computer
+        # seat before that boundary has already resolved its opening turn: it
+        # receives the grant balance but cannot spend it on opening purchases.
         game_state = await _apply_initial_funds(bridge, game_state, match_rules, capture)
         ready = await observe()
         await checkpoint("player-one-ready", ready)
@@ -791,6 +828,7 @@ def _verify_setup(
     team_ids: tuple[int, ...] = (0, 1),
     *,
     fresh_roster: bool = False,
+    computer_slots: tuple[int, ...] = (),
 ) -> None:
     teams = state.setup[0:4]
     if teams[: len(team_ids)] != bytes(team_ids):
@@ -806,6 +844,15 @@ def _verify_setup(
         if observed_cos != expected_cos:
             raise ColdBootError(
                 f"Expected setup CO indexes {expected_cos.hex()}; observed {observed_cos.hex()}"
+            )
+        expected_controls = bytes(
+            2 if index + 1 in computer_slots else 1 for index in range(len(co_ids))
+        )
+        observed_controls = state.player_controls[: len(co_ids)]
+        if observed_controls != expected_controls:
+            raise ColdBootError(
+                f"Expected setup controls {expected_controls.hex()}; "
+                f"observed {observed_controls.hex()}"
             )
 
 
@@ -864,6 +911,7 @@ def _verify_playable_state(
     match_rules: MatchRules = _DEFAULT_MATCH_RULES,
     weather_mode: int = 0,
     team_ids: tuple[int, ...] = (0, 1),
+    computer_slots: tuple[int, ...] = (),
 ) -> None:
     if state.lifecycle.phase is not LifecyclePhase.BATTLE_PLAYER_TURN:
         raise ColdBootError(f"Expected a human player turn; observed {state.lifecycle.phase.value}")
@@ -886,7 +934,7 @@ def _verify_playable_state(
     if set(players) != set(range(1, len(co_ids) + 1)):
         raise ColdBootError(f"Expected {len(co_ids)} active slots; observed {sorted(players)}")
     expected = {
-        index: (1, _CO_BATTLE_ID[co], team)
+        index: (2 if index in computer_slots else 1, _CO_BATTLE_ID[co], team)
         for index, (co, team) in enumerate(zip(co_ids, team_ids, strict=True), 1)
     }
     for slot, (control, co, team) in expected.items():
@@ -896,10 +944,11 @@ def _verify_playable_state(
             raise ColdBootError(
                 f"Player {slot} expected control/CO/team {(control, co, team)}, observed {observed}"
             )
-    if battle.day != 1 or battle.active_player_slot != 1:
+    first_external = next(slot for slot in range(1, len(co_ids) + 1) if slot not in computer_slots)
+    if battle.day != 1 or battle.active_player_slot != first_external:
         raise ColdBootError(
-            f"Expected player 1 on day 1; observed player {battle.active_player_slot}, "
-            f"day {battle.day}"
+            f"Expected player {first_external} on day 1; observed player "
+            f"{battle.active_player_slot}, day {battle.day}"
         )
     if battle.weather.status is not ValueStatus.AVAILABLE or battle.weather.value is None:
         raise ColdBootError("Starting weather is unavailable at the first player turn")
@@ -931,19 +980,31 @@ def _verify_playable_state(
         or battle.co_effects_enabled.value is not match_rules.co_powers
     ):
         raise ColdBootError("CO power rule did not match the playable boundary")
-    # At day one Red has received one income payment. Count actual owned
-    # properties rather than carrying Bean Island's opening balance to other maps.
+    # At day one the active external seat has just received its opening income
+    # and has not acted yet, while later seats have not started their opening
+    # turn. A computer seat before the first external seat already played its
+    # opening turn and may have spent income, so only the slots that have not
+    # acted are checked against an exact balance. Count the first external
+    # seat's owned properties, since it is the seat that was paid; measuring
+    # slot 1 would misprice asymmetric maps.
     income_properties = sum(
-        prop.owner_slot == 1 and prop.terrain_class in (6, 8, 10, 11, 14)
+        prop.owner_slot == first_external and prop.terrain_class in (6, 8, 10, 11, 14)
         for prop in battle.properties
     )
-    expected_funds = (income_properties * match_rules.starting_funds, 0)
-    if (players[1].funds, players[2].funds) != expected_funds:
-        raise ColdBootError(
-            f"Initial funds do not match {selected_map.name} income "
-            f"{match_rules.starting_funds}: expected {expected_funds}, "
-            f"observed {(players[1].funds, players[2].funds)}"
-        )
+    income = income_properties * match_rules.starting_funds
+    for seat in range(1, len(co_ids) + 1):
+        if seat < first_external:
+            # Computer seats whose opening turn already resolved; their spending
+            # is not predictable, so the income rule is not verified here.
+            continue
+        seat_target = income if seat == first_external else 0
+        seat_funds = players[seat].funds
+        if seat_funds != seat_target:
+            raise ColdBootError(
+                f"Initial funds do not match {selected_map.name} income "
+                f"{match_rules.starting_funds}: player {seat} expected {seat_target}, "
+                f"observed {seat_funds}"
+            )
 
 
 def _locate_rule_selectors(data: bytes) -> tuple[int, ...]:

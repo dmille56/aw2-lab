@@ -137,18 +137,20 @@ class MatchCheckpointService:
         if self.controller.authorization is not None:
             self.controller.authorization.overlay(manifest.match, recovering=True)
         if self.controller.authorization is None and set(manifest.slot_credential_hashes) != set(
-            manifest.match.configuration.player_slots
+            manifest.match.configuration.external_slots
         ):
             raise CheckpointError(
                 ErrorCode.CHECKPOINT_INCOMPATIBLE,
                 "Checkpoint lacks player credential verifiers required for restart adoption",
             )
         if self.controller.authorization is None and any(
-            slot.status is not SlotStatus.JOINED for slot in manifest.match.slots
+            slot.status is not SlotStatus.JOINED
+            for slot in manifest.match.slots
+            if slot.slot in manifest.match.configuration.external_slots
         ):
             raise CheckpointError(
                 ErrorCode.CHECKPOINT_INCOMPATIBLE,
-                "Startup checkpoint does not have both player slots joined",
+                "Startup checkpoint does not have every external player slot joined",
             )
         if self.session.tracker.match_id != manifest.match.match_id:
             raise CheckpointError(

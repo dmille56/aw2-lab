@@ -10,10 +10,12 @@ from test_match_controller import IncrementingExecutor, make_observation, run_as
 from test_state_validation import memory as memory  # noqa: PLC0414 -- re-export fixture
 
 from aw2_lab.api_contract import (
+    VERIFIED_CONFIGURATION,
     CreateMatchRequest,
     GameplayCommandRequest,
     IssueInvitationRequest,
     JoinSlotRequest,
+    MatchConfiguration,
 )
 from aw2_lab.authorization import AuthorizationError, AuthorizationService
 from aw2_lab.authorized_match import AuthorizedMatchService
@@ -78,6 +80,64 @@ async def prepare(memory, tmp_path, *, factory=IncrementingExecutor):
         auth.authenticate(token("q")),
         executor,
     )
+
+
+@run_async_test
+async def test_computer_seat_skips_claims_and_blocks_player_operations(memory, tmp_path):
+    auth = AuthorizationService(tmp_path / "authorization.json", token("o"))
+    executor = IncrementingExecutor(memory, None)
+    controller = MatchController(
+        authorization=auth,
+        executor=executor,
+        journal=JsonlCommandJournal(tmp_path / "commands.jsonl"),
+    )
+    service = AuthorizedMatchService(controller)
+    await controller.start()
+    operator = auth.authenticate(token("o"))
+    data = VERIFIED_CONFIGURATION.model_dump(mode="json")
+    data["players"][1]["control"] = "computer"
+    summary = await service.create(
+        operator,
+        CreateMatchRequest(
+            request_id=uuid4(), configuration=MatchConfiguration.model_validate(data)
+        ),
+    )
+    assert summary.configuration.players[1].control == "computer"
+
+    # The computer seat has no player claim, invitation, or revocation surface.
+    with pytest.raises(AuthorizationError) as caught:
+        await service.invite(
+            operator,
+            summary.match_id,
+            PlayerSlot.SLOT_2,
+            IssueInvitationRequest(request_id=uuid4(), invitation_token=token("j")),
+        )
+    assert caught.value.body.code is ErrorCode.SLOT_UNAVAILABLE
+    with pytest.raises(AuthorizationError) as caught:
+        await service.revoke(operator, summary.match_id, PlayerSlot.SLOT_2, uuid4())
+    assert caught.value.body.code is ErrorCode.SLOT_UNAVAILABLE
+
+    # Only the external seat must join before activation.
+    await service.invite(
+        operator,
+        summary.match_id,
+        PlayerSlot.SLOT_1,
+        IssueInvitationRequest(request_id=uuid4(), invitation_token=token("i")),
+    )
+    await service.join(
+        summary.match_id,
+        PlayerSlot.SLOT_1,
+        token("p"),
+        JoinSlotRequest(request_id=uuid4(), display_name="Player", invitation_token=token("i")),
+    )
+    executor.tracker = MatchObservationTracker(summary.match_id)
+    observation = make_observation(memory, summary.match_id, executor.tracker)
+    receipt = await controller.activate_match(
+        summary.match_id, observation, request_id=uuid4(), principal=operator
+    )
+    assert (
+        await service.wait_for_command(operator, summary.match_id, receipt.command_id, timeout=1)
+    ).status is CommandStatus.COMPLETED
 
 
 def command(revision=1, request_id=None):

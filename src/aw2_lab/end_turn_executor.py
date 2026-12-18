@@ -54,7 +54,16 @@ class EndTurnActionExecutor:
 
         opened = await self.navigator.open_command_menu(settle_first=True)
         selected = await self.navigator.navigate_menu(MenuItem.END, opened_menu=opened)
-        final_state = await self.navigator.confirm_end_turn(selected_menu=selected)
+        if any(player.control_type == 2 for player in battle.players):
+            # Computer seats resolve their AI turns automatically; animation-heavy
+            # CPU turns need the extended resolution budget.
+            final_state = await self.navigator.confirm_end_turn(
+                selected_menu=selected,
+                frame_budget=self.navigator.limits.cpu_resolution_frame_budget,
+                wall_timeout=self.navigator.limits.cpu_wall_timeout,
+            )
+        else:
+            final_state = await self.navigator.confirm_end_turn(selected_menu=selected)
         if final_state.lifecycle.phase in _TERMINAL_PHASES:
             committed = self.tracker.commit_terminal_boundary(final_state)
             return MutationOutcome(observation=committed, lifecycle=MatchLifecycle.FINISHED)
@@ -71,7 +80,7 @@ class EndTurnActionExecutor:
             or final_state.ui.menu.family is not MenuFamily.MAP_INPUT
             or final_state.battle.status is not ValueStatus.AVAILABLE
             or next_battle is None
-            or expected_player == battle.active_player_slot
+            or (expected_player == battle.active_player_slot and next_battle.day == battle.day)
             or next_battle.day != expected_day
             or not any(player.slot == expected_player for player in next_battle.players)
         ):

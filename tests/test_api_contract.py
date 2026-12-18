@@ -209,18 +209,68 @@ def test_public_weather_rename_preserves_stored_controller_rules() -> None:
             RuleConfiguration.model_validate(data)
 
 
-@pytest.mark.parametrize("change", ["team", "cpu", "count"])
+@pytest.mark.parametrize("change", ["team", "count"])
 def test_known_unverified_combinations_are_unsupported(change: str) -> None:
     data = profile()
     if change == "team":
         data["players"][1]["team_id"] = "a"
-    elif change == "cpu":
-        data["players"][0]["control"] = "computer"
     else:
         data["players"].append(dict(data["players"][0], slot="slot_3", color="green"))
     with pytest.raises(ContractValidationError) as caught:
         validate_configuration(MatchConfiguration.model_validate(data))
     assert caught.value.body.code is ErrorCode.UNSUPPORTED_FEATURE
+
+
+def test_mixed_computer_seat_configuration_is_supported() -> None:
+    data = profile()
+    data["players"][1]["control"] = "computer"
+    configuration = validate_configuration(MatchConfiguration.model_validate(data))
+    assert [player.control for player in configuration.players] == ["external", "computer"]
+    controller = configuration_to_controller(configuration)
+    assert controller.computer_slots == (PlayerSlot.SLOT_2,)
+    assert controller.external_slots == (PlayerSlot.SLOT_1,)
+    assert configuration_from_controller(controller).players[1].control == "computer"
+
+
+def test_all_computer_configuration_is_unsupported() -> None:
+    data = profile()
+    for player in data["players"]:
+        player["control"] = "computer"
+    with pytest.raises(ContractValidationError) as caught:
+        validate_configuration(MatchConfiguration.model_validate(data))
+    assert caught.value.body.code is ErrorCode.UNSUPPORTED_FEATURE
+
+
+def test_legacy_external_both_documents_migrate_to_default_computer_slots() -> None:
+    stored = json.dumps(
+        {**FixedMatchConfiguration().model_dump(mode="json"), "control": "external_both"}
+    )
+    legacy = FixedMatchConfiguration.model_validate_json(stored)
+    assert legacy.computer_slots == ()
+    assert "control" not in legacy.model_dump(mode="json")
+    with pytest.raises(ValidationError):
+        FixedMatchConfiguration.model_validate_json(
+            json.dumps({**FixedMatchConfiguration().model_dump(mode="json"), "control": "cpu"})
+        )
+
+
+def test_computer_seats_validate_unique_configured_slots() -> None:
+    config = FixedMatchConfiguration(
+        map_id="four_corners",
+        player_3_co="sami",
+        player_4_co="nell",
+        computer_slots=(PlayerSlot.SLOT_2, PlayerSlot.SLOT_3),
+    )
+    assert config.computer_slot_numbers == (2, 3)
+    assert config.external_slots == (PlayerSlot.SLOT_1, PlayerSlot.SLOT_4)
+    with pytest.raises(ValidationError):
+        FixedMatchConfiguration(map_id="bean_island", computer_slots=(PlayerSlot.SLOT_3,))
+    with pytest.raises(ValidationError):
+        FixedMatchConfiguration(
+            map_id="bean_island", computer_slots=(PlayerSlot.SLOT_1, PlayerSlot.SLOT_1)
+        )
+    with pytest.raises(ValidationError):
+        FixedMatchConfiguration(map_id="bean_island", computer_slots=tuple(PlayerSlot)[:2])
 
 
 @pytest.mark.parametrize("field", ["map_id", "co_id"])
@@ -546,9 +596,18 @@ def test_capabilities_do_not_claim_runtime_actions_by_default() -> None:
     assert caps.mcp_compatibility.endpoint == "/mcp"
     assert caps.configuration_profiles[0].configuration == VERIFIED_CONFIGURATION
     for field in ("supported_player_counts", "supported_control_modes"):
-        for values in ([], [caps.model_dump()[field][0]] * 2):
-            with pytest.raises(ValidationError):
-                CapabilitiesResponse.model_validate(dict(caps.model_dump(), **{field: values}))
+        with pytest.raises(ValidationError):
+            CapabilitiesResponse.model_validate(dict(caps.model_dump(), **{field: []}))
+    with pytest.raises(ValidationError):
+        CapabilitiesResponse.model_validate(
+            dict(
+                caps.model_dump(),
+                supported_player_counts=[caps.model_dump()["supported_player_counts"][0]] * 2,
+            )
+        )
+    with pytest.raises(ValidationError):
+        CapabilitiesResponse.model_validate(dict(caps.model_dump(), supported_control_modes=["ai"]))
+    assert caps.supported_control_modes == ("external", "computer")
     with pytest.raises(ValidationError):
         FeatureAvailability(
             name="events", implemented=False, available=True, verification="unverified"

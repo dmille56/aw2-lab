@@ -503,6 +503,10 @@ class AuthorizationService:
                 raise AuthorizationError(
                     ErrorCode.SLOT_UNAVAILABLE, "Player slot is not configured"
                 )
+            if slot in match.summary.configuration.computer_slots:
+                raise AuthorizationError(
+                    ErrorCode.SLOT_UNAVAILABLE, "The seat is computer-controlled"
+                )
             retry = self._retry(state, request.request_id, fingerprint)
             if retry:
                 assert retry.invitation_id is not None
@@ -556,6 +560,10 @@ class AuthorizationService:
             if slot not in match.slots:
                 raise AuthorizationError(
                     ErrorCode.SLOT_UNAVAILABLE, "Player slot is not configured"
+                )
+            if slot in match.summary.configuration.computer_slots:
+                raise AuthorizationError(
+                    ErrorCode.SLOT_UNAVAILABLE, "The seat is computer-controlled"
                 )
             current = match.slots[slot]
             prior = state.requests.get(request.request_id)
@@ -634,6 +642,10 @@ class AuthorizationService:
             if slot not in match.slots:
                 raise AuthorizationError(
                     ErrorCode.SLOT_UNAVAILABLE, "Player slot is not configured"
+                )
+            if slot in match.summary.configuration.computer_slots:
+                raise AuthorizationError(
+                    ErrorCode.SLOT_UNAVAILABLE, "The seat is computer-controlled"
                 )
             retry = self._retry(state, request_id, fingerprint)
             if retry:
