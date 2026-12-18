@@ -614,7 +614,7 @@ async def boot_fixed_versus_match(
             (
                 "income_rule",
                 match_rules.starting_funds // 500 - 2,
-                8,
+                17,
                 "income",
             ),
             (

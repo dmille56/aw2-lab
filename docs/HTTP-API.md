@@ -121,7 +121,7 @@ Legacy limits of 1–4 cannot be converted to the public schema and are rejected
 without silently changing them. Off is stored as `null` and selected directly;
 it is not converted to a numeric sentinel or replaced with the default limit.
 
-`income_per_property` accepts the advertised values 1,000 through 5,000 in
+`income_per_property` accepts the advertised values 1,000 through 9,500 in
 500 increments. `co_powers` accepts `true` or `false`. Capabilities enumerate
 these values alongside day and capture limits. First-turn funds are verified
 against the selected income and each map's observed owned properties.

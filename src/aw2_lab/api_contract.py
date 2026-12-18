@@ -59,7 +59,7 @@ class RuleConfiguration(ContractModel):
     fog: bool = Field(strict=True)
     # Fixed choices apply throughout play; Random allows weather changes during play.
     weather: StartingWeather
-    income_per_property: Annotated[int, Field(strict=True, ge=1000, le=5000, multiple_of=500)]
+    income_per_property: Annotated[int, Field(strict=True, ge=1000, le=9500, multiple_of=500)]
     day_limit: Annotated[int, Field(strict=True, ge=5, le=99)] | None
     capture_limit: Annotated[int, Field(strict=True, ge=12, le=27)] | None
     co_powers: bool = Field(strict=True)
@@ -68,7 +68,7 @@ class RuleConfiguration(ContractModel):
 class RuleOptions(ContractModel):
     """Independently selectable rule values accepted by the verified setup flow."""
 
-    income_per_property: tuple[int, ...] = tuple(range(1000, 5001, 500))
+    income_per_property: tuple[int, ...] = tuple(range(1000, 9501, 500))
     weather: tuple[StartingWeather, ...] = STARTING_WEATHER_VALUES
     day_limit: tuple[int | None, ...] = (None, *range(5, 100))
     capture_limit: tuple[int | None, ...] = (None, *range(12, 28))

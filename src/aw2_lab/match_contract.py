@@ -105,7 +105,7 @@ CO_ID_VALUES: tuple[CoId, ...] = (
 class MatchRules(ContractModel):
     # Fog and weather are selected on the Versus Rules screen.
     day_limit: Annotated[int, Field(ge=1, le=99)] | None = 30
-    starting_funds: Annotated[int, Field(ge=1000, le=5000, multiple_of=500)] = 1000
+    starting_funds: Annotated[int, Field(ge=1000, le=9500, multiple_of=500)] = 1000
     capture_limit: Annotated[int, Field(ge=12, le=27)] | None = None
     fog: bool = False
     co_powers: bool = True

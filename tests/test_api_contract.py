@@ -100,7 +100,7 @@ def test_capture_limits_round_trip_through_controller(capture_limit: int | None)
     assert configuration_to_controller(configuration).rules.capture_limit == capture_limit
 
 
-@pytest.mark.parametrize("income", range(1000, 5001, 500))
+@pytest.mark.parametrize("income", range(1000, 9501, 500))
 @pytest.mark.parametrize("co_powers", [True, False])
 def test_configurable_rule_values_round_trip(income: int, co_powers: bool) -> None:
     rules = dict(profile()["rules"], income_per_property=income, co_powers=co_powers)
@@ -566,7 +566,7 @@ def test_capabilities_cannot_advertise_unverified_configuration_options(field: s
 
 def test_rule_options_advertise_supported_selector_values() -> None:
     options = RuleOptions()
-    assert options.income_per_property == tuple(range(1000, 5001, 500))
+    assert options.income_per_property == tuple(range(1000, 9501, 500))
     assert options.day_limit == (None, *range(5, 100))
     assert options.capture_limit == (None, *range(12, 28))
     assert options.co_powers == (True, False)
@@ -591,7 +591,7 @@ def test_fog_configuration_round_trips_and_observations_are_omniscient() -> None
     assert "fog_of_war" not in Capabilities().unsupported_features
 
 
-@pytest.mark.parametrize("income", [0, 999, 1250, 5500, 6000, True, "2000"])
+@pytest.mark.parametrize("income", [0, 999, 1250, 9750, 10000, True, "2000"])
 def test_unsupported_income_values_are_invalid(income: object) -> None:
     with pytest.raises(ValidationError):
         RuleConfiguration.model_validate(dict(profile()["rules"], income_per_property=income))

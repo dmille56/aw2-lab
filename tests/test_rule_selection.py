@@ -65,7 +65,7 @@ def test_weather_selector_indexes_match_the_advertised_choices(weather: Starting
 @pytest.mark.parametrize(
     ("field", "current", "target", "maximum"),
     [
-        ("income_rule", 0, 8, 8),
+        ("income_rule", 0, 17, 17),
         ("day_rule", 26, 0, 95),
         ("capture_rule", 0, 16, 16),
         ("powers_rule", 0, 1, 1),

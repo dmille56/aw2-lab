@@ -158,7 +158,7 @@ def parser() -> argparse.ArgumentParser:
         result.add_argument(
             f"--model-{slot}", help=f"Pi provider/model for slot {slot}; overrides --model"
         )
-    result.add_argument("--income", type=int, choices=range(1000, 5001, 500), default=1000)
+    result.add_argument("--income", type=int, choices=range(1000, 9501, 500), default=1000)
     result.add_argument("--weather", choices=("clear", "snow", "rain", "random"), default="clear")
     result.add_argument("--day-limit", type=optional_limit, default=30, help="5–99 or none")
     result.add_argument("--capture-limit", type=optional_limit, default=None, help="12–27 or none")

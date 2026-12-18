@@ -308,7 +308,8 @@ playable boundary. The headless and windowed captures were visually identical
 for the selected Rules screen.
 
 The selector arithmetic used by automation is: weather Random/Clear/Rain/Snow
-at indexes 0/1/2/3; income 1000–5000 in 500 steps; day Off or 5–99 (index 0 is
+at indexes 0/1/2/3; income 1000–9500 in 500 steps (the selector index is
+funds/500 − 2, so 9500 is index 17); day Off or 5–99 (index 0 is
 Off, then 5 upward by one); capture Off or 12–27 (index 0 is Off, then 12
 upward by one); CO Powers On/Off at indexes 0/1. Fog remains Off.
 

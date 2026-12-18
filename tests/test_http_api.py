@@ -73,7 +73,7 @@ async def test_creation_uses_advertised_profile_and_rejects_other_configurations
         assert advertised["rules"]["weather"] == "clear"
         assert advertised["rules"]["day_limit"] == 30
         assert advertised["rules"]["capture_limit"] is None
-        assert options["rule_options"]["income_per_property"] == list(range(1000, 5001, 500))
+        assert options["rule_options"]["income_per_property"] == list(range(1000, 9501, 500))
         assert options["rule_options"]["co_powers"] == [True, False]
         assert options["rule_options"]["weather"] == ["clear", "rain", "snow", "random"]
         assert options["rule_options"]["fog"] == [False, True]
