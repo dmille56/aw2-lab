@@ -2491,6 +2491,313 @@ test(
   { timeout: 30_000 },
 );
 
+test(
+  "plays a CO cut-in for the local player's activation when portrait artwork exists",
+  async ({ page, request }) => {
+    // A synthetic 64x64 atlas with a 48x48 native CO portrait for CO 1.
+    const atlasPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAABH0lEQVR4nO3PkaKDAAAF0GAQBIMgCIJBMAiCQRAMgiAIgsEgCIJBMAgGQTAYBEEQBMEgCILBIAiCIAiCIBgEQRAE7xPeD9zzB4cgCGK325EkSVHUfr+naZphGJZlOY47HA48zx+PR0EQRFE8nU6SJMmyfD6fFUVRVVXTNF3XDcO4XC7X69U0TcuybNu+3W6O49zvd9d1H4+H53m+7z+fz9frFQRBGIZRFMVxnCRJmqbv9zvLsjzPi6L4fD7f77csy6qq6rpumqZt267r+r4fhmEcx9/vN03TPM/Lsqzrum0bgQACCCCAAAIIIIAAAggggAACCCCAAAIIIIAAAggggAACCCCAAAIIIIAAAggggAACCCCAAAIIIIAAAgj8F/gDmnuhWk7edLMAAAAASUVORK5CYII=",
+      "base64",
+    );
+    await page.route("**/client-sprites/manifest.json", (route) =>
+      route.fulfill({
+        json: {
+          kind: "aw2-client-sprites",
+          version: 1,
+          atlas: `atlas-${"c".repeat(64)}.png`,
+          width: 64,
+          height: 64,
+          units: {},
+          terrain: {},
+          portraits: { 1: { x: 0, y: 0, width: 48, height: 48 } },
+        },
+      }),
+    );
+    await page.route("**/client-sprites/atlas-*.png", (route) =>
+      route.fulfill({ contentType: "image/png", body: atlasPng }),
+    );
+    const state = structuredClone(fixture);
+    const battle = state.observation.game_state.battle.value;
+    await page.route("**/state", (route) => route.fulfill({ json: state }));
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await connect(page);
+    const tile = page.locator('#board [data-x="0"][data-y="0"]');
+    await tile.focus();
+    battle.players[0].active_power = 2;
+    state.observation.revision = ++state.summary.revision;
+    await request.post("/__test/advance");
+    // The local Super Power activation upgrades to the CO cut-in artwork
+    // instead of the generic banner, while the toast keeps announcing it.
+    const cutin = page.locator(".power-cutin");
+    await expect(cutin).toBeVisible();
+    await expect(cutin).toHaveAttribute("data-super", "true");
+    await expect(cutin).toHaveAttribute("data-co", "1");
+    await expect(cutin).toContainText("Super Power");
+    await expect(cutin).toContainText("Andy · Player 1");
+    await expect(cutin.locator(".power-cutin-portrait")).toHaveCSS(
+      "image-rendering",
+      "pixelated",
+    );
+    await expect(page.locator(".power-activation-banner")).toHaveCount(0);
+    await expect(page.locator(".toast-power")).toContainText(
+      /Super Power activated.*Andy · Player 1/,
+    );
+    await expect(tile).toBeFocused();
+    // The cut-in clears with the shared display window like the banner.
+    await expect(cutin).toHaveCount(0, { timeout: 9_000 });
+    await expect(
+      page.locator(".hud-player.player-1 .hud-active-power"),
+    ).toContainText("Super Power active");
+  },
+  { timeout: 30_000 },
+);
+
+test(
+  "keeps the CO cut-in artwork and copy inside the overlay at narrow 200% scale",
+  async ({ page, request }) => {
+    const atlasPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAABH0lEQVR4nO3PkaKDAAAF0GAQBIMgCIJBMAiCQRAMgiAIgsEgCIJBMAgGQTAYBEEQBMEgCILBIAiCIAiCIBgEQRAE7xPeD9zzB4cgCGK325EkSVHUfr+naZphGJZlOY47HA48zx+PR0EQRFE8nU6SJMmyfD6fFUVRVVXTNF3XDcO4XC7X69U0TcuybNu+3W6O49zvd9d1H4+H53m+7z+fz9frFQRBGIZRFMVxnCRJmqbv9zvLsjzPi6L4fD7f77csy6qq6rpumqZt267r+r4fhmEcx9/vN03TPM/Lsqzrum0bgQACCCCAAAIIIIAAAggggAACCCCAAAIIIIAAAggggAACCCCAAAIIIIAAAggggAACCCCAAAIIIIAAAgj8F/gDmnuhWk7edLMAAAAASUVORK5CYII=",
+      "base64",
+    );
+    await page.route("**/client-sprites/manifest.json", (route) =>
+      route.fulfill({
+        json: {
+          kind: "aw2-client-sprites",
+          version: 1,
+          atlas: `atlas-${"c".repeat(64)}.png`,
+          width: 64,
+          height: 64,
+          units: {},
+          terrain: {},
+          portraits: { 1: { x: 0, y: 0, width: 48, height: 48 } },
+        },
+      }),
+    );
+    await page.route("**/client-sprites/atlas-*.png", (route) =>
+      route.fulfill({ contentType: "image/png", body: atlasPng }),
+    );
+    const state = structuredClone(fixture);
+    const battle = state.observation.game_state.battle.value;
+    await page.route("**/state", (route) => route.fulfill({ json: state }));
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (let i = 0; i < 10; i++)
+      await page.locator("#ui-scale-increase").click();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await connect(page);
+    await page.locator('#board [data-x="0"][data-y="0"]').focus();
+    battle.players[0].active_power = 1;
+    state.observation.revision = ++state.summary.revision;
+    await request.post("/__test/advance");
+    const cutin = page.locator(".power-cutin");
+    await expect(cutin).toBeVisible();
+    // Measure only after the entrance slide finishes; mid-animation the band
+    // legitimately starts off-screen to the left.
+    await expect
+      .poll(() =>
+        cutin.evaluate((el) =>
+          el
+            .getAnimations()
+            .some(
+              (animation) =>
+                animation.animationName === "power-cutin" &&
+                animation.playState !== "finished",
+            ),
+        ),
+      )
+      .toBe(false);
+    // The enlarged portrait shrinks with the band so the CO and power tier
+    // stay inside the overlay instead of overflowing the clipped screen.
+    const overlay = await page
+      .locator(".power-activation-overlay")
+      .boundingBox();
+    for (const part of [
+      ".power-cutin-portrait",
+      ".power-cutin-copy",
+      ".power-cutin-copy > span:last-child",
+    ]) {
+      const box = await page.locator(part).boundingBox();
+      expect(box.x).toBeGreaterThanOrEqual(overlay.x - 1);
+      expect(box.x + box.width).toBeLessThanOrEqual(
+        overlay.x + overlay.width + 1,
+      );
+      expect(box.y).toBeGreaterThanOrEqual(overlay.y - 1);
+      expect(box.y + box.height).toBeLessThanOrEqual(
+        overlay.y + overlay.height + 1,
+      );
+    }
+    // The activation toast shares the screen with the cut-in; the cut-in
+    // anchors above the toast stack so neither covers the other.
+    const toast = await page.locator(".toast-power").boundingBox();
+    for (const part of [
+      ".power-cutin-portrait",
+      ".power-cutin-copy",
+      ".power-cutin-copy > span:last-child",
+    ]) {
+      const box = await page.locator(part).boundingBox();
+      expect(box.y + box.height).toBeLessThanOrEqual(toast.y);
+    }
+    await expect(cutin).toContainText("CO Power");
+    await expect(cutin).toContainText("Andy · Player 1");
+  },
+  { timeout: 30_000 },
+);
+
+test(
+  "keeps the CO cut-in inside the overlay at 320x480 200% scale",
+  async ({ page, request }) => {
+    const atlasPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAABH0lEQVR4nO3PkaKDAAAF0GAQBIMgCIJBMAiCQRAMgiAIgsEgCIJBMAgGQTAYBEEQBMEgCILBIAiCIAiCIBgEQRAE7xPeD9zzB4cgCGK325EkSVHUfr+naZphGJZlOY47HA48zx+PR0EQRFE8nU6SJMmyfD6fFUVRVVXTNF3XDcO4XC7X69U0TcuybNu+3W6O49zvd9d1H4+H53m+7z+fz9frFQRBGIZRFMVxnCRJmqbv9zvLsjzPi6L4fD7f77csy6qq6rpumqZt267r+r4fhmEcx9/vN03TPM/Lsqzrum0bgQACCCCAAAIIIIAAAggggAACCCCAAAIIIIAAAggggAACCCCAAAIIIIAAAggggAACCCCAAAIIIIAAAgj8F/gDmnuhWk7edLMAAAAASUVORK5CYII=",
+      "base64",
+    );
+    await page.route("**/client-sprites/manifest.json", (route) =>
+      route.fulfill({
+        json: {
+          kind: "aw2-client-sprites",
+          version: 1,
+          atlas: `atlas-${"c".repeat(64)}.png`,
+          width: 64,
+          height: 64,
+          units: {},
+          terrain: {},
+          portraits: { 1: { x: 0, y: 0, width: 48, height: 48 } },
+        },
+      }),
+    );
+    await page.route("**/client-sprites/atlas-*.png", (route) =>
+      route.fulfill({ contentType: "image/png", body: atlasPng }),
+    );
+    const state = structuredClone(fixture);
+    const battle = state.observation.game_state.battle.value;
+    await page.route("**/state", (route) => route.fulfill({ json: state }));
+    await page.setViewportSize({ width: 320, height: 480 });
+    for (let i = 0; i < 10; i++)
+      await page.locator("#ui-scale-increase").click();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await connect(page);
+    await page.locator('#board [data-x="0"][data-y="0"]').focus();
+    battle.players[0].active_power = 1;
+    state.observation.revision = ++state.summary.revision;
+    await request.post("/__test/advance");
+    const cutin = page.locator(".power-cutin");
+    await expect(cutin).toBeVisible();
+    // Measure only after the entrance slide finishes; mid-animation the band
+    // legitimately starts off-screen to the left.
+    await expect
+      .poll(() =>
+        cutin.evaluate((el) =>
+          el
+            .getAnimations()
+            .some(
+              (animation) =>
+                animation.animationName === "power-cutin" &&
+                animation.playState !== "finished",
+            ),
+        ),
+      )
+      .toBe(false);
+    // Even at the smallest supported layout the height-aware caps keep the
+    // portrait and copy inside the overlay instead of clipping above or
+    // below the screen.
+    const overlay = await page
+      .locator(".power-activation-overlay")
+      .boundingBox();
+    for (const part of [
+      ".power-cutin-portrait",
+      ".power-cutin-copy",
+      ".power-cutin-copy > span:last-child",
+    ]) {
+      const box = await page.locator(part).boundingBox();
+      expect(box.x).toBeGreaterThanOrEqual(overlay.x - 1);
+      expect(box.x + box.width).toBeLessThanOrEqual(
+        overlay.x + overlay.width + 1,
+      );
+      expect(box.y).toBeGreaterThanOrEqual(overlay.y - 1);
+      expect(box.y + box.height).toBeLessThanOrEqual(
+        overlay.y + overlay.height + 1,
+      );
+    }
+    await expect(cutin).toContainText("CO Power");
+    await expect(cutin).toContainText("Andy · Player 1");
+  },
+  { timeout: 30_000 },
+);
+
+test(
+  "keeps the Super Power cut-in inside the viewport at 1280x720 200% scale",
+  async ({ page, request }) => {
+    const atlasPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAABH0lEQVR4nO3PkaKDAAAF0GAQBIMgCIJBMAiCQRAMgiAIgsEgCIJBMAgGQTAYBEEQBMEgCILBIAiCIAiCIBgEQRAE7xPeD9zzB4cgCGK325EkSVHUfr+naZphGJZlOY47HA48zx+PR0EQRFE8nU6SJMmyfD6fFUVRVVXTNF3XDcO4XC7X69U0TcuybNu+3W6O49zvd9d1H4+H53m+7z+fz9frFQRBGIZRFMVxnCRJmqbv9zvLsjzPi6L4fD7f77csy6qq6rpumqZt267r+r4fhmEcx9/vN03TPM/Lsqzrum0bgQACCCCAAAIIIIAAAggggAACCCCAAAIIIIAAAggggAACCCCAAAIIIIAAAggggAACCCCAAAIIIIAAAgj8F/gDmnuhWk7edLMAAAAASUVORK5CYII=",
+      "base64",
+    );
+    await page.route("**/client-sprites/manifest.json", (route) =>
+      route.fulfill({
+        json: {
+          kind: "aw2-client-sprites",
+          version: 1,
+          atlas: `atlas-${"c".repeat(64)}.png`,
+          width: 64,
+          height: 64,
+          units: {},
+          terrain: {},
+          portraits: { 1: { x: 0, y: 0, width: 48, height: 48 } },
+        },
+      }),
+    );
+    await page.route("**/client-sprites/atlas-*.png", (route) =>
+      route.fulfill({ contentType: "image/png", body: atlasPng }),
+    );
+    const state = structuredClone(fixture);
+    const battle = state.observation.game_state.battle.value;
+    await page.route("**/state", (route) => route.fulfill({ json: state }));
+    await page.setViewportSize({ width: 1280, height: 720 });
+    for (let i = 0; i < 10; i++)
+      await page.locator("#ui-scale-increase").click();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await connect(page);
+    await page.locator('#board [data-x="0"][data-y="0"]').focus();
+    battle.players[0].active_power = 2;
+    state.observation.revision = ++state.summary.revision;
+    await request.post("/__test/advance");
+    const cutin = page.locator(".power-cutin");
+    await expect(cutin).toBeVisible();
+    await expect
+      .poll(() =>
+        cutin.evaluate((el) =>
+          el
+            .getAnimations()
+            .some(
+              (animation) =>
+                animation.animationName === "power-cutin" &&
+                animation.playState !== "finished",
+            ),
+        ),
+      )
+      .toBe(false);
+    // The portrait and the taller Super Power copy must stay inside the
+    // clipped overlay vertically as well as horizontally at enlarged scale.
+    const overlay = await page
+      .locator(".power-activation-overlay")
+      .boundingBox();
+    for (const part of [
+      ".power-cutin-portrait",
+      ".power-cutin-copy",
+      ".power-cutin-copy > span:last-child",
+    ]) {
+      const box = await page.locator(part).boundingBox();
+      expect(box.x).toBeGreaterThanOrEqual(overlay.x - 1);
+      expect(box.x + box.width).toBeLessThanOrEqual(
+        overlay.x + overlay.width + 1,
+      );
+      expect(box.y).toBeGreaterThanOrEqual(overlay.y - 1);
+      expect(box.y + box.height).toBeLessThanOrEqual(
+        overlay.y + overlay.height + 1,
+      );
+    }
+    await expect(cutin).toContainText("Super Power");
+  },
+  { timeout: 30_000 },
+);
+
 for (const health of [100, 51, 1])
   test(`shows only the health number in the tile badge at health ${health}`, async ({
     page,

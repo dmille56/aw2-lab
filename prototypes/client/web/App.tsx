@@ -224,7 +224,11 @@ export function App() {
       >
         {replay ? "Skip to match timeline" : "Skip to gameplay actions"}
       </a>
-      <GameNotifications view={view} onRefresh={session.refreshCurrent} />
+      <GameNotifications
+        view={view}
+        onRefresh={session.refreshCurrent}
+        animateBoard={animateBoard}
+      />
       <header>
         <div>
           <span className="eyebrow">AW2 LAB</span>

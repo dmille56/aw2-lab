@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom/vitest";
 import { GameNotifications } from "../web/GameNotifications";
@@ -10,7 +10,10 @@ import {
 } from "../web/session";
 import { validateState } from "../web/state";
 import fixture from "./fixtures/state.json";
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 const command = (
   phase: CommandProgress["phase"],
   id = "00000000-0000-4000-8000-000000000091",
@@ -131,6 +134,250 @@ it("uses the initial connection as baseline and never notifies snapshot readers 
   };
   rendered.rerender(<GameNotifications view={operator} />);
   expect(screen.queryByText("Your turn")).not.toBeInTheDocument();
+});
+
+// Synthetic 64x64 atlas manifest with native CO portraits for slots 1 and 2.
+const portraitPack = {
+  kind: "aw2-client-sprites",
+  version: 1,
+  atlas: `atlas-${"c".repeat(64)}.png`,
+  width: 64,
+  height: 64,
+  units: {},
+  terrain: {},
+  portraits: {
+    "1": { x: 0, y: 0, width: 48, height: 48 },
+    "2": { x: 0, y: 16, width: 48, height: 48 },
+  },
+};
+let decodedImages = 0;
+const stubSpritePack = (manifest: unknown = portraitPack) => {
+  decodedImages = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      Promise.resolve(
+        url.endsWith("/manifest.json")
+          ? Response.json(manifest)
+          : new Response("atlas-bytes"),
+      ),
+    ),
+  );
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = vi
+        .fn<() => string>()
+        .mockReturnValue("blob:atlas");
+      static revokeObjectURL = vi.fn<(url: string) => void>();
+    },
+  );
+  vi.stubGlobal(
+    "Image",
+    class {
+      src = "";
+      naturalWidth = 64;
+      naturalHeight = 64;
+      decode() {
+        decodedImages += 1;
+        return Promise.resolve();
+      }
+    },
+  );
+};
+const stubMotion = (reduce: boolean) => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => ({
+      matches: reduce && query.includes("reduced-motion"),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    })),
+  );
+};
+/** A committed local-player activation at revision 2 for player `slot`. */
+function activationView(slot: 0 | 1, power: 1 | 2): ViewState {
+  const initial = view("completed");
+  initial.command = null;
+  initial.identity = {
+    contract_version: 1,
+    match_id: fixture.summary.match_id,
+    role: "player",
+    player_slot: "slot_1",
+  };
+  initial.snapshot!.summary.revision =
+    initial.snapshot!.observation!.revision = 2;
+  initial.snapshot!.observation!.game_state.battle.value!.players[
+    slot
+  ].active_power = power;
+  return initial;
+}
+
+it("plays a CO cut-in with portrait artwork for a local-player activation", async () => {
+  stubSpritePack();
+  stubMotion(false);
+  const initial = view("completed");
+  initial.command = null;
+  initial.identity = {
+    contract_version: 1,
+    match_id: fixture.summary.match_id,
+    role: "player",
+    player_slot: "slot_1",
+  };
+  const rendered = render(<GameNotifications view={initial} />);
+  await waitFor(() => expect(decodedImages).toBeGreaterThan(0));
+  rendered.rerender(<GameNotifications view={activationView(0, 1)} />);
+  await waitFor(() =>
+    expect(document.querySelector(".power-cutin")).toBeInTheDocument(),
+  );
+  // The cut-in replaces the generic banner but keeps the toast and identifies
+  // the CO and the power tier.
+  expect(document.querySelector(".power-activation-banner")).toBeNull();
+  expect(document.querySelector(".power-cutin")).toHaveTextContent("CO Power");
+  expect(document.querySelector(".power-cutin")).toHaveTextContent(
+    "Andy · Player 1",
+  );
+  expect(document.querySelector(".power-cutin")).toHaveAttribute(
+    "data-super",
+    "false",
+  );
+  expect(screen.getByRole("status")).toHaveTextContent("CO Power activated");
+  // The portrait art scales the 48px manifest region 4x but never wider
+  // than the band or taller than a share of the layout viewport, keeping the
+  // copy inside narrow or enlarged overlays.
+  const portrait = document.querySelector<HTMLElement>(".power-cutin-portrait");
+  expect(portrait).not.toBeNull();
+  expect(portrait!.style.width).toContain("min(192px, 100%,");
+  expect(portrait!.style.width).toContain("20vh / var(--ui-scale-factor, 1)");
+  expect(portrait!.style.aspectRatio).toBe("48 / 48");
+  expect(portrait!.style.backgroundPosition).toBe("0% 0%");
+  expect(portrait!.style.backgroundSize).toBe(
+    `${(64 / 48) * 100}% ${(64 / 48) * 100}%`,
+  );
+});
+
+it("marks the local-player cut-in as Super Power", async () => {
+  stubSpritePack();
+  stubMotion(false);
+  const initial = view("completed");
+  initial.command = null;
+  initial.identity = {
+    contract_version: 1,
+    match_id: fixture.summary.match_id,
+    role: "player",
+    player_slot: "slot_1",
+  };
+  const rendered = render(<GameNotifications view={initial} />);
+  await waitFor(() => expect(decodedImages).toBeGreaterThan(0));
+  rendered.rerender(<GameNotifications view={activationView(0, 2)} />);
+  await waitFor(() =>
+    expect(document.querySelector(".power-cutin")).toBeInTheDocument(),
+  );
+  expect(document.querySelector(".power-cutin")).toHaveAttribute(
+    "data-super",
+    "true",
+  );
+  expect(document.querySelector(".power-cutin")).toHaveTextContent(
+    "Super Power",
+  );
+});
+
+it("keeps the generic banner when another human seat activates", async () => {
+  stubSpritePack();
+  stubMotion(false);
+  const initial = view("completed");
+  initial.command = null;
+  initial.identity = {
+    contract_version: 1,
+    match_id: fixture.summary.match_id,
+    role: "player",
+    player_slot: "slot_1",
+  };
+  const rendered = render(<GameNotifications view={initial} />);
+  await waitFor(() => expect(decodedImages).toBeGreaterThan(0));
+  rendered.rerender(<GameNotifications view={activationView(1, 2)} />);
+  expect(document.querySelector(".power-activation-banner")).toHaveTextContent(
+    "Max · Player 2",
+  );
+  expect(document.querySelector(".power-cutin")).toBeNull();
+});
+
+it.each([
+  [
+    "a manifest without this CO's portrait",
+    {
+      ...portraitPack,
+      portraits: { "2": { x: 0, y: 16, width: 48, height: 48 } },
+    },
+  ],
+  ["a manifest without portraits", { ...portraitPack, portraits: undefined }],
+])("falls back to the generic banner with %s", async (_label, manifest) => {
+  stubSpritePack(manifest);
+  stubMotion(false);
+  const initial = view("completed");
+  initial.command = null;
+  initial.identity = {
+    contract_version: 1,
+    match_id: fixture.summary.match_id,
+    role: "player",
+    player_slot: "slot_1",
+  };
+  const rendered = render(<GameNotifications view={initial} />);
+  await waitFor(() => expect(decodedImages).toBeGreaterThan(0));
+  rendered.rerender(<GameNotifications view={activationView(0, 1)} />);
+  expect(document.querySelector(".power-activation-banner")).toHaveTextContent(
+    "Andy · Player 1",
+  );
+  expect(document.querySelector(".power-cutin")).toBeNull();
+});
+
+it("falls back to the generic banner when reduced motion is requested", async () => {
+  stubSpritePack();
+  stubMotion(true);
+  const initial = view("completed");
+  initial.command = null;
+  initial.identity = {
+    contract_version: 1,
+    match_id: fixture.summary.match_id,
+    role: "player",
+    player_slot: "slot_1",
+  };
+  const rendered = render(<GameNotifications view={initial} />);
+  await waitFor(() => expect(decodedImages).toBeGreaterThan(0));
+  rendered.rerender(<GameNotifications view={activationView(0, 1)} />);
+  expect(document.querySelector(".power-activation-banner")).toHaveTextContent(
+    "Andy · Player 1",
+  );
+  expect(document.querySelector(".power-cutin")).toBeNull();
+});
+
+it("falls back to the generic banner when board animation is off", async () => {
+  stubSpritePack();
+  stubMotion(false);
+  const initial = view("completed");
+  initial.command = null;
+  initial.identity = {
+    contract_version: 1,
+    match_id: fixture.summary.match_id,
+    role: "player",
+    player_slot: "slot_1",
+  };
+  const rendered = render(
+    <GameNotifications view={initial} animateBoard={false} />,
+  );
+  await waitFor(() => expect(decodedImages).toBeGreaterThan(0));
+  rendered.rerender(
+    <GameNotifications view={activationView(0, 1)} animateBoard={false} />,
+  );
+  expect(document.querySelector(".power-activation-banner")).toHaveTextContent(
+    "Andy · Player 1",
+  );
+  expect(document.querySelector(".power-cutin")).toBeNull();
 });
 
 it("shows computer-seat power announcements once across rerenders", () => {

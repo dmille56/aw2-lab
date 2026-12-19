@@ -4,6 +4,7 @@ import type { ViewState } from "./session";
 import type { BattleState } from "./state";
 import { actionLabel } from "./action_labels";
 import { activePowerName } from "./co_power";
+import { useSpritePack } from "./sprites";
 import "./GameNotifications.css";
 export type Notice = {
   id: string;
@@ -13,7 +14,25 @@ export type Notice = {
 };
 type PowerNotice = Notice & {
   power: NonNullable<ReturnType<typeof activePowerName>>;
+  /** Local-player activations may upgrade to a CO cut-in when artwork exists. */
+  cutIn?: { coId: number };
 };
+
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(
+    () =>
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false,
+  );
+  useEffect(() => {
+    const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    if (!motion) return;
+    const update = () => setReduced(motion.matches);
+    update();
+    motion.addEventListener("change", update);
+    return () => motion.removeEventListener("change", update);
+  }, []);
+  return reduced;
+}
 
 // Keep in sync with the power-overlay animation duration in GameNotifications.css.
 const POWER_BANNER_DURATION_MS = 6000;
@@ -21,11 +40,17 @@ const POWER_BANNER_DURATION_MS = 6000;
 export function GameNotifications({
   view,
   onRefresh,
+  animateBoard = true,
 }: {
   view: ViewState;
   onRefresh?: () => void;
+  animateBoard?: boolean;
 }) {
   const [notices, setNotices] = useState<Notice[]>([]);
+  // Refetch while connected so a failed first attempt (for example, a native
+  // client that starts before the API) retries on the next connection.
+  const pack = useSpritePack(view.connected);
+  const reducedMotion = usePrefersReducedMotion();
   const [powerBanner, setPowerBanner] = useState<PowerNotice[]>([]);
   const enqueueBanners = (banners: PowerNotice[]) =>
     setPowerBanner((previous) => [...previous, ...banners]);
@@ -203,6 +228,7 @@ export function GameNotifications({
     // announcements; a persisted active power in a committed snapshot would
     // otherwise announce the same activation twice.
     const computers = computerSlots(snapshot);
+    const activeSlot = battle.value.active_player_slot;
     const activations = battle.value.players
       .filter((player) => !computers.has(player.slot))
       .flatMap((player): PowerNotice[] => {
@@ -221,6 +247,9 @@ export function GameNotifications({
           priorCount.value !== null &&
           count.value > priorCount.value;
         if (before.active_power !== 0 && !usedAgain) return [];
+        // Only the local player's own-turn activation upgrades to a cut-in;
+        // other human seats keep the generic banner.
+        const local = player.slot === playerSlot && activeSlot === player.slot;
         return [
           {
             id: `power:${matchId}:${revision}:${player.slot}`,
@@ -228,13 +257,14 @@ export function GameNotifications({
             title: `${power} activated`,
             message: `${coName(player.co_id)} · Player ${player.slot}`,
             power,
+            ...(local ? { cutIn: { coId: player.co_id } } : {}),
           },
         ];
       });
     if (!activations.length) return;
     enqueueBanners(activations);
     setNotices((items) => [...items, ...activations].slice(-4));
-  }, [snapshot, view.connected, view.ready]);
+  }, [snapshot, view.connected, view.ready, playerSlot]);
 
   // Computer seats resolve inside the server's uncommitted window, so their
   // activations arrive as live power.updated announcements rather than diffs.
@@ -263,6 +293,12 @@ export function GameNotifications({
   // Keyed on the front banner so its display window starts when it becomes
   // visible; enqueuing later announcements neither restarts nor shortens it.
   const activeBanner = powerBanner[0];
+  // The cut-in replaces the generic banner only when its artwork is available
+  // and motion is welcome; otherwise the banner stays the presentation.
+  const cutInRegion =
+    activeBanner?.cutIn && pack?.portraits?.[String(activeBanner.cutIn.coId)];
+  const showCutIn =
+    !!activeBanner?.cutIn && !!cutInRegion && animateBoard && !reducedMotion;
   useEffect(() => {
     if (!activeBanner) return;
     const timeout = window.setTimeout(
@@ -282,13 +318,55 @@ export function GameNotifications({
           aria-hidden="true"
           key={powerBanner[0].id}
         >
-          <div
-            className="power-activation-banner"
-            data-super={powerBanner[0].power === "Super Power"}
-          >
-            <span>{powerBanner[0].message}</span>
-            <strong>{powerBanner[0].power}</strong>
-          </div>
+          {showCutIn && cutInRegion ? (
+            <div
+              className="power-cutin"
+              data-super={powerBanner[0].power === "Super Power"}
+              data-co={powerBanner[0].cutIn?.coId}
+            >
+              <span
+                className="power-cutin-portrait"
+                style={{
+                  // Scale the native artwork 4x but never wider than the band
+                  // or taller than ~20% of the layout viewport, so short or
+                  // enlarged layouts keep the wrapped copy inside the overlay
+                  // above the toast stack. The scale factor converts viewport
+                  // units, which do not shrink with the zoomed layout space.
+                  // Percentage sizing keeps the region proportional.
+                  width: `min(${
+                    cutInRegion.width * 4
+                  }px, 100%, calc(20vh / var(--ui-scale-factor, 1) * ${(cutInRegion.width / cutInRegion.height).toFixed(4)}))`,
+                  aspectRatio: `${cutInRegion.width} / ${cutInRegion.height}`,
+                  backgroundImage: `url("${pack.image}")`,
+                  backgroundSize: `${
+                    (pack.width / cutInRegion.width) * 100
+                  }% ${(pack.height / cutInRegion.height) * 100}%`,
+                  backgroundPosition: `${
+                    pack.width === cutInRegion.width
+                      ? 0
+                      : (cutInRegion.x / (pack.width - cutInRegion.width)) * 100
+                  }% ${
+                    pack.height === cutInRegion.height
+                      ? 0
+                      : (cutInRegion.y / (pack.height - cutInRegion.height)) *
+                        100
+                  }%`,
+                }}
+              />
+              <span className="power-cutin-copy">
+                <strong>{powerBanner[0].power}</strong>
+                <span>{powerBanner[0].message}</span>
+              </span>
+            </div>
+          ) : (
+            <div
+              className="power-activation-banner"
+              data-super={powerBanner[0].power === "Super Power"}
+            >
+              <span>{powerBanner[0].message}</span>
+              <strong>{powerBanner[0].power}</strong>
+            </div>
+          )}
         </div>
       )}
       {notices.length > 0 && (

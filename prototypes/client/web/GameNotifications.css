@@ -98,6 +98,72 @@
   --power-highlight: #90dcff;
 }
 
+.power-cutin {
+  --power-highlight: #ffcf40;
+
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(0.75rem, 4vw, 2.5rem);
+  padding: 0.75rem clamp(1.5rem, 8vw, 5rem);
+
+  /* Anchor at the top of the screen above the bottom toast stack: the
+     activation toast shares the screen with the cut-in and must not cover
+     its artwork or copy. The grid-centered banner keeps the fallback.
+
+     Accepted extreme-scale limitation: at very short layout viewports (for
+     example 320x480 at 200% UI scale, a 160x240 layout viewport) the toast
+     stack's 45% max-height cap leaves less room than the cut-in needs, so
+     the toast can still overlap the lower copy. The pre-existing centered
+     banner overlaps identically at that scale, and the cut-in otherwise
+     stays inside the overlay there. */
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  border-block: 4px solid var(--power-highlight);
+  background: linear-gradient(105deg, #131820, #29313e 50%, #131820);
+  color: #fff;
+  transform: skewX(-10deg);
+  box-shadow: 0 0 40px #000a;
+}
+
+.power-cutin[data-super="true"] {
+  --power-highlight: #90dcff;
+}
+
+.power-cutin-portrait {
+  flex-shrink: 0;
+  transform: skewX(10deg);
+  border: 3px solid var(--power-highlight);
+  background-color: #10151d;
+  image-rendering: pixelated;
+}
+
+.power-cutin-copy {
+  display: grid;
+  justify-items: center;
+  gap: 0.25rem;
+  transform: skewX(10deg);
+  text-align: center;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.power-cutin-copy strong {
+  color: var(--power-highlight);
+
+  /* Cap the tier by layout viewport height as well: viewport units do not
+     shrink with the zoomed layout space at enlarged UI scales. */
+  font-size: min(
+    clamp(1.75rem, 8vw, 5rem),
+    calc(12vh / var(--ui-scale-factor, 1))
+  );
+  font-weight: 900;
+  line-height: 1.05;
+  text-transform: uppercase;
+}
+
 .power-activation-banner strong {
   color: var(--power-highlight);
   font-size: clamp(1.75rem, 8vw, 5rem);
@@ -113,6 +179,25 @@
 
   .power-activation-banner {
     animation: power-banner 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  /* The entrance clip fills backwards only, so it releases the box shadow
+     for the glow and Super Power flare that begin when the slide ends. */
+  .power-cutin {
+    animation:
+      power-cutin 400ms cubic-bezier(0.16, 1, 0.3, 1) backwards,
+      power-cutin-glow 1.2s ease-in-out 400ms 3;
+  }
+
+  .power-cutin-portrait {
+    animation: power-cutin-portrait 500ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  /* Super Power adds a brighter, longer flare than a plain CO Power. */
+  .power-cutin[data-super="true"] {
+    animation:
+      power-cutin 400ms cubic-bezier(0.16, 1, 0.3, 1) backwards,
+      power-cutin-flare 900ms ease-in-out 400ms 4;
   }
 }
 
@@ -138,5 +223,54 @@
   to {
     transform: translateX(0);
     clip-path: inset(0);
+  }
+}
+
+/* The cut-in keeps its diagonal skew while sliding across the screen. */
+@keyframes power-cutin {
+  from {
+    transform: translateX(-24%) skewX(-10deg);
+    clip-path: inset(0 100% 0 0);
+  }
+
+  to {
+    transform: translateX(0) skewX(-10deg);
+    clip-path: inset(0);
+  }
+}
+
+@keyframes power-cutin-portrait {
+  from {
+    transform: translateX(-60%) skewX(10deg);
+    opacity: 0;
+  }
+
+  to {
+    transform: translateX(0) skewX(10deg);
+    opacity: 1;
+  }
+}
+
+@keyframes power-cutin-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 40px #000a;
+  }
+
+  50% {
+    box-shadow: 0 0 64px var(--power-highlight);
+  }
+}
+
+@keyframes power-cutin-flare {
+  0%,
+  100% {
+    box-shadow: 0 0 40px #000a;
+  }
+
+  50% {
+    box-shadow:
+      0 0 24px var(--power-highlight),
+      0 0 96px var(--power-highlight);
   }
 }

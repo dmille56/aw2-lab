@@ -473,6 +473,25 @@ after the accepted scope was complete and is recorded in the
     component/browser tests for asset-present and fallback behavior; verify in
     live playtesting.
 
+    Implemented: when a committed snapshot diff confirms a local-player
+    activation on the local seat's own turn, the client plays a diagonal CO
+    cut-in built from that CO's existing 48x48 portrait in the local sprite
+    pack, with the CO name and power tier and a distinct Super Power flare;
+    no new artwork was added. The generic banner/toast remain the fallback for
+    a missing pack or portrait, reduced motion, or a disabled board-animation
+    setting, and the committed-diff baseline keeps the no-replay-on-refresh/
+    reconnect behavior. Computer seats keep the live =power.updated=
+    announcements and the generic banner. The cut-in anchors above the bottom
+    toast stack and scales its portrait with the viewport so it stays inside
+    the overlay at narrow sizes and enlarged UI scales; component and browser
+    tests cover asset-present, Super Power, other-seat, missing-artwork,
+    reduced-motion, and setting-off behavior, plus cut-in bounds and toast
+    clearance at 320x480 and 390x844 (200% scale) and 1280x720. At very short
+    layout viewports (320x480 at 200% UI scale) the toast stack and the cut-in
+    cannot both stay fully legible; the pre-existing centered banner overlaps
+    the toast identically there, so this is an accepted extreme-scale
+    limitation rather than a cut-in regression. Live playtesting pending.
+
 * Match viewing follow-up
 
 ** DONE Show the configured AI thinking level in match views
