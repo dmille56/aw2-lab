@@ -192,6 +192,9 @@ export function GameNotifications({
       );
       return;
     }
+    // Keep the last committed players while a command executes so its settled
+    // result can be compared against the state before the command.
+    if (snapshot?.summary.lifecycle === "executing") return;
     if (snapshot?.summary.lifecycle !== "playable") {
       // A finished match can still deliver its final power announcement; keep
       // the visible banners and let the display timeout clear them.

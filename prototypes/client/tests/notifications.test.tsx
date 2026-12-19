@@ -218,7 +218,7 @@ function activationView(slot: 0 | 1, power: 1 | 2): ViewState {
   return initial;
 }
 
-it("plays a CO cut-in with portrait artwork for a local-player activation", async () => {
+it("plays a CO cut-in with portrait artwork after local command execution", async () => {
   stubSpritePack();
   stubMotion(false);
   const initial = view("completed");
@@ -231,6 +231,11 @@ it("plays a CO cut-in with portrait artwork for a local-player activation", asyn
   };
   const rendered = render(<GameNotifications view={initial} />);
   await waitFor(() => expect(decodedImages).toBeGreaterThan(0));
+  const executing = structuredClone(initial);
+  executing.snapshot!.summary.lifecycle = "executing";
+  executing.snapshot!.settled = false;
+  rendered.rerender(<GameNotifications view={executing} />);
+  expect(document.querySelector(".power-activation-overlay")).toBeNull();
   rendered.rerender(<GameNotifications view={activationView(0, 1)} />);
   await waitFor(() =>
     expect(document.querySelector(".power-cutin")).toBeInTheDocument(),
