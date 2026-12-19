@@ -457,6 +457,22 @@ after the accepted scope was complete and is recorded in the
       activations, and regenerate the client schemas.
     - [ ] Verify against live headless mGBA and the client.
 
+** TODO Play the CO Power or Super Power animation when the local player activates it
+    When the confirmed activation belongs to the local player on their own
+    turn, the client plays the appropriate CO animation instead of only the
+    generic activation banner: a CO-specific cut-in using that CO's art from
+    the local sprite pack, visually distinct for Super Power, identifying the
+    CO and the power tier. Keep the existing banner/toast as the
+    reduced-motion fallback (respect the reduced-motion preference and the
+    board-animation setting) and keep the current no-replay-on-refresh/
+    reconnect behavior. Reuse the command path and =PowerActivation= and the
+    =power.updated= payloads already published; note that larger cut-in
+    artwork, if needed beyond the existing 48x48 portraits, must follow the
+    local-artwork constraints in =MILESTONE-4.org= (no ROMs or extracted
+    authentic assets in the Nix store or Git). Cover with ROM-independent
+    component/browser tests for asset-present and fallback behavior; verify in
+    live playtesting.
+
 * Match viewing follow-up
 
 ** DONE Show the configured AI thinking level in match views

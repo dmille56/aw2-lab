@@ -1654,6 +1654,8 @@ outside Git and the Nix store. Nix/NixOS remains the primary verification path.
     distinguish CO Power from Super Power. Respect reduced-motion settings and
     avoid replaying the announcement on refresh or reconnect.
     Implemented in the shared web and desktop client. Live playtesting pending.
+    CO-specific cut-in animation for local-player activations is tracked as a
+    TODO in =MILESTONE-5.org=.
 
 *** IN-PROGRESS Make active CO Powers easy to spot
     Make the existing active-state label more prominent in the match HUD.
