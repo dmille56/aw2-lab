@@ -36,6 +36,12 @@ _TERMINAL_PHASES = frozenset(
     }
 )
 
+# The result-sequence script may still be updating the player records, and
+# those partial records decode as unknown. A terminal boundary must not be
+# published inside that window; the settled presentation phases record the
+# final outcome, including matches whose records stay ambiguous.
+_SETTLED_RESULT_PHASES = _TERMINAL_PHASES - {LifecyclePhase.RESULT_SEQUENCE}
+
 
 @dataclass(frozen=True, slots=True)
 class NavigationLimits:
@@ -381,7 +387,7 @@ class ActionNavigator:
                         and value.ui.menu.family is MenuFamily.MAP_INPUT
                         and value.battle.status is ValueStatus.AVAILABLE
                     )
-                    or value.lifecycle.phase in _TERMINAL_PHASES
+                    or value.lifecycle.phase in _SETTLED_RESULT_PHASES
                 ),
                 description="the next player turn or a terminal match result",
                 frame_budget=(
@@ -430,10 +436,14 @@ class ActionNavigator:
         RAM snapshot captured for that exact frame, so the identity ledger can
         observe intermediate computer-turn snapshots without publishing or
         recapturing. Sampling requires a ``snapshot_observer``.
+        The wait skips the still-updating result records of the
+        result-sequence phase; a settled presentation phase ends the wait even
+        when the recorded outcome stays ambiguous. A match is never rolled
+        back merely because its result records are unreadable.
         If the yielding seat is the last external one and its team still has a
         computer member, no further external boundary occurs: the wait instead
-        runs to a terminal phase, and a computer-only match that outlasts the
-        budget fails as recovery-required rather than resolving.
+        runs to a settled terminal result, and a computer-only match that
+        outlasts the budget fails as recovery-required rather than resolving.
         """
         async with self._bounded_operation(
             timeout=self.limits.resolution_wall_timeout if wall_timeout is None else wall_timeout
@@ -475,7 +485,7 @@ class ActionNavigator:
             return await self._wait_for(
                 lambda value: (
                     (
-                        value.lifecycle.phase in _TERMINAL_PHASES
+                        value.lifecycle.phase in _SETTLED_RESULT_PHASES
                         and value.battle.status is not ValueStatus.AVAILABLE
                     )
                     or (

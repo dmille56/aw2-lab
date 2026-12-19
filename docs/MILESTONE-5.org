@@ -329,7 +329,7 @@ after the accepted scope was complete and is recorded in the
 
 * Player-control follow-up
 
-** TODO Support the built-in AW2 computer AI
+** DONE Support the built-in AW2 computer AI
    Allow humans and external AI models to play against AW2's native computer
    AI in =aw2-lab play=, and allow the computer AI to enter tournaments as a
    selectable competitor.
@@ -402,12 +402,36 @@ after the accepted scope was complete and is recorded in the
     model host played one seat against a computer seat; both games reached
     day 3 with the computer seat resolving inside mGBA.
 
-*** TODO Allow the native computer AI to enter tournaments
-    - [ ] Treat the computer AI as a selectable competitor with recorded
+*** DONE Allow the native computer AI to enter tournaments
+    - [X] Treat the computer AI as a selectable competitor with recorded
       results, standings, and Elo based on authoritative AW2 outcomes.
-    - [ ] Record native AI inference cost as zero and support tournament
+    - [X] Record native AI inference cost as zero and support tournament
       status, saved replays, and resume.
-    - [ ] Verify tournament games against external AI models in both seats.
+    - [X] Verify tournament games against external AI models in both seats.
+
+    One tournament entrant may be the literal =computer= sentinel, so the
+    built-in AW2 computer AI competes for the same recorded results, group
+    standings, and Elo as hosted models from authoritative AW2 outcomes. Each
+    game it enters launches with that seat's =control= set to =computer= and
+    no Pi model for the seat; the sentinel never reaches the play launcher as
+    a model identifier. Every attempt records the computer seat's inference
+    cost as an exact reported zero, and an interrupted attempt still counts
+    that zero instead of missing cost data, so status, =tournament.json=,
+    saved replays, and resume keep working; the sandbox roster preflight and
+    the thinking label skip the non-Pi entrant. At most one entrant can be
+    the computer, so every game keeps at least one external seat. Unit tests
+    cover configuration, launch, costs, standings/Elo, and resume in
+    =tests/test_tournament.py=. Reaching a verified result from a computer
+    seat needed two runtime fixes: the terminal result wait now skips the
+    record-updating result-sequence phase and accepts the settled presentation
+    phases (so finished matches with ambiguous records still finish instead of
+    rolling back), and the result decoder accepts the computer control byte
+    (=0x1B= values 1 and 2, as the live battle decoding does) instead of
+    rejecting every computer seat. Live mGBA verification is opt-in
+    (=test_live_tournament_plays_a_computer_entrant_game=): a scripted model
+    host played one seat of a tournament game on =bean_island= while the
+    computer entrant resolved inside mGBA and its verified win was recorded.
+    Verified against the local ROM with the pinned mGBA build.
 
 * Match viewing follow-up
 

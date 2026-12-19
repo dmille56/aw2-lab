@@ -206,7 +206,9 @@ def _decode_versus_result(
                 return unknown, None
         elif (
             record[0x1A] != index
-            or record[0x1B] != 1
+            # The control byte separates human (1) and computer (2) seats, the
+            # same runtime-verified values the live battle decoding accepts.
+            or record[0x1B] not in (1, 2)
             or record[0x1D] > 18
             or record[0x2A] != teams[index - 1]
         ):

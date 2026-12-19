@@ -17,6 +17,7 @@ import tomllib
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from time import monotonic, sleep
 from typing import Annotated, Literal
@@ -52,6 +53,9 @@ Outcome = Literal["slot_1", "slot_2", "draw"]
 RunStatus = Literal["running", "paused", "completed"]
 AttemptStatus = Literal["running", "completed", "interrupted", "failed", "timed_out"]
 GAME_COUNTS: dict[Size, int] = {4: 14, 8: 20, 16: 40}
+# A sentinel entrant for the built-in AW2 computer AI. It contains no slash,
+# so it can never collide with a Pi provider/model identifier.
+COMPUTER_MODEL = "computer"
 # Each round uses every model once. Each model plays first once or twice.
 GROUP_PAIRINGS = ((0, 1), (2, 3), (0, 2), (1, 3), (3, 0), (1, 2))
 INITIAL_ELO = 1500
@@ -74,7 +78,13 @@ class TournamentConfig(TournamentModel):
     size: Size
     models: tuple[
         Annotated[
-            str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*/[^/\s\p{Cc}]+(?:/[^/\s\p{Cc}]+)*$")
+            str,
+            Field(
+                pattern=(
+                    rf"^(?:{COMPUTER_MODEL}|"
+                    r"[A-Za-z0-9][A-Za-z0-9._-]*/[^/\s\p{Cc}]+(?:/[^/\s\p{Cc}]+)*)$"
+                )
+            ),
         ],
         ...,
     ]
@@ -89,7 +99,10 @@ class TournamentConfig(TournamentModel):
     @model_validator(mode="after")
     def validate_roster(self) -> TournamentConfig:
         if len(self.models) != self.size or len(set(self.models)) != self.size:
-            raise ValueError("Provide exactly size distinct Pi provider/model identifiers")
+            raise ValueError(
+                "Provide exactly size distinct entrants: Pi provider/model identifiers, "
+                "or one native computer entrant"
+            )
         if self.maps and (len(self.maps) < 2 or len(set(self.maps)) != len(self.maps)):
             raise ValueError("Provide at least two distinct maps for a multi-map tournament")
         if any(MAPS_BY_ID[map_id].player_count != 2 for map_id in self.maps or (self.map,)):
@@ -270,11 +283,15 @@ class Tournament(TournamentModel):
                     (PlayerSlot.SLOT_1, game.slot_1),
                     (PlayerSlot.SLOT_2, game.slot_2),
                 ):
-                    cost = (
-                        InferenceCost(incomplete=True)
-                        if attempt.costs is None
-                        else attempt.costs.get(slot)
-                    )
+                    if model == COMPUTER_MODEL:
+                        # The native computer seat never runs a model host, so
+                        # its inference cost is an exact zero even before an
+                        # attempt records one.
+                        cost: InferenceCost | None = native_computer_cost()
+                    elif attempt.costs is None:
+                        cost = InferenceCost(incomplete=True)
+                    else:
+                        cost = attempt.costs.get(slot)
                     if cost is None:
                         continue
                     game_cost.add(cost)
@@ -403,6 +420,42 @@ class Tournament(TournamentModel):
                 rate_game(game, first, second)
                 history.append((game.id, {first.model: first.elo, second.model: second.elo}))
         return history
+
+
+def native_computer_cost() -> InferenceCost:
+    """The exact-zero inference cost of the built-in AW2 computer AI."""
+    return InferenceCost(usd=Decimal(0), reported=True)
+
+
+def computer_seats(game: Game) -> tuple[PlayerSlot, ...]:
+    """Seats of a game controlled by the built-in AW2 computer AI."""
+    return tuple(
+        slot
+        for slot, model in (
+            (PlayerSlot.SLOT_1, game.slot_1),
+            (PlayerSlot.SLOT_2, game.slot_2),
+        )
+        if model == COMPUTER_MODEL
+    )
+
+
+def game_match_configuration(tournament: Tournament, game: Game) -> MatchConfiguration:
+    """The saved match configuration for one game, with computer seats applied."""
+    config = (
+        tournament.match_configuration.model_copy(update={"map_id": game.map})
+        if game.map is not None
+        else tournament.match_configuration
+    )
+    seats = computer_seats(game)
+    if seats:
+        players = tuple(
+            player.model_copy(update={"control": "computer"})
+            if PlayerSlot(player.slot) in seats
+            else player
+            for player in config.players
+        )
+        config = config.model_copy(update={"players": players})
+    return validate_configuration(config)
 
 
 def rate_game(game: Game, first: Rating, second: Rating) -> None:
@@ -557,7 +610,11 @@ def thinking_label(tournament: Tournament) -> str | None:
     if settings.thinking is None:
         if not (settings.sandbox_pi and settings.per_seat_thinking):
             return None
-        local = [is_local_model(model) for model in tournament.config.models]
+        # The native computer entrant runs no Pi seat, so it takes no part in
+        # the hosted/local classification below.
+        local = [
+            is_local_model(model) for model in tournament.config.models if model != COMPUTER_MODEL
+        ]
         if not any(local):
             return DEFAULT_THINKING
         if all(local):
@@ -769,6 +826,10 @@ async def run_tournament(
         slot_costs = pending.costs
         turn_metrics = pending.turn_metrics
         assert slot_costs is not None and turn_metrics is not None
+        for slot in computer_seats(game):
+            # Record the native computer seat's inference cost as an exact zero
+            # beside whatever model-host costs the game reports.
+            slot_costs[slot] = native_computer_cost()
         game.attempts.append(pending)
         number = sum(item.result is not None for item in tournament.games) + 1
 
@@ -911,7 +972,9 @@ def parser() -> argparse.ArgumentParser:
 
 
 async def execute(args: argparse.Namespace, directory: Path, tournament: Tournament) -> None:
-    config = validate_configuration(tournament.match_configuration)
+    # Fail before the first game when the saved configuration is unsupported;
+    # each game revalidates its own seat assignments below.
+    validate_configuration(tournament.match_configuration)
     stop = asyncio.Event()
     # An unset level passes through to play.run, which resolves the effective
     # level per seat of each game: local seats record off while hosted seats
@@ -937,19 +1000,17 @@ async def execute(args: argparse.Namespace, directory: Path, tournament: Tournam
                     "mode": "ai-vs-ai",
                     "human_slot": 1,
                     "model": None,
-                    "model_1": game.slot_1,
-                    "model_2": game.slot_2,
+                    # A native computer seat takes no Pi model; the sentinel
+                    # never reaches the play launcher as a model identifier.
+                    "model_1": None if game.slot_1 == COMPUTER_MODEL else game.slot_1,
+                    "model_2": None if game.slot_2 == COMPUTER_MODEL else game.slot_2,
                     "max_ai_turns": 0,
                     "no_browser": not args.open_browser,
                     "run_dir": attempt,
                 }
             )
         )
-        game_config = (
-            validate_configuration(config.model_copy(update={"map_id": game.map}))
-            if game.map is not None
-            else config
-        )
+        game_config = game_match_configuration(tournament, game)
         await play.run(
             match_args,
             config=game_config,
@@ -1000,12 +1061,17 @@ def validate_sandbox_roster(tournament: Tournament, models: Iterable[str] | None
 
     ``models`` limits the check to the seats that can still play; resume passes
     the unscored games' models so an eliminated entrant cannot block a
-    hosted-only playoff resume.
+    hosted-only playoff resume. A native computer entrant runs no Pi seat at
+    all, so it never takes part in the sandbox preflight.
     """
     settings = tournament.play_settings
     if not settings.sandbox_pi:
         return
-    checked = set(tournament.config.models if models is None else models)
+    checked = {
+        model
+        for model in (tournament.config.models if models is None else models)
+        if model != COMPUTER_MODEL
+    }
     resolve_seat_thinking({model: model for model in checked}, settings.thinking)
     # Resolve every entrant's provider, not just until the first local seat:
     # sandbox_model raises for an unsupported provider, and a short-circuiting

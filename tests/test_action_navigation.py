@@ -20,7 +20,13 @@ from aw2_lab.lifecycle import BattleDecodeSafety, LifecyclePhase
 from aw2_lab.match_observation import MatchObservationTracker
 from aw2_lab.production_rules import PRODUCTION_BY_TERRAIN
 from aw2_lab.state_decoder import decode_snapshot
-from aw2_lab.state_model import GameState, ObservedValue, ValueStatus
+from aw2_lab.state_model import (
+    GameState,
+    ObservedValue,
+    ValueStatus,
+    VersusOutcome,
+    VersusPlayerResult,
+)
 from aw2_lab.state_validation import BattleMemorySnapshot
 from aw2_lab.ui_state import (
     CURSOR_CACHE_MISMATCH,
@@ -151,7 +157,7 @@ def test_end_turn_probes_transition_and_verifies_full_boundary(
     start = initial.frame
     boundary_frame = start + 93
     final_phase = (
-        LifecyclePhase.RESULT_SEQUENCE
+        LifecyclePhase.VICTORY_PRESENTATION
         if scenario == "terminal"
         else LifecyclePhase.BATTLE_PLAYER_TURN
     )
@@ -914,8 +920,20 @@ def test_confirm_yield_moves_left_from_no_to_yes(memory) -> None:
                     ),
                 ),
             )
+            self.result_slots = tuple(player.slot for player in state.battle.value.players)
             self.keys: list[int] = []
             self.neutral_frames = 0
+
+        def _result(self, settled: bool) -> tuple[VersusPlayerResult, ...]:
+            return tuple(
+                VersusPlayerResult(
+                    slot,
+                    VersusOutcome.UNKNOWN
+                    if not settled
+                    else (VersusOutcome.LOSS if index == 0 else VersusOutcome.WIN),
+                )
+                for index, slot in enumerate(self.result_slots)
+            )
 
         async def observe(self) -> GameState:
             return self.state
@@ -930,22 +948,46 @@ def test_confirm_yield_moves_left_from_no_to_yes(memory) -> None:
 
         async def advance_frames(self, frames: int) -> int:
             self.neutral_frames += frames
-            return self._advance(frames, self.state.ui.menu.selected_item)
+            settled = self.state.lifecycle.phase is LifecyclePhase.RESULT_SEQUENCE
+            return self._advance(
+                frames,
+                self.state.ui.menu.selected_item,
+                terminal=settled
+                or self.state.lifecycle.phase
+                in {
+                    LifecyclePhase.VICTORY_PRESENTATION,
+                    LifecyclePhase.DEFEAT_PRESENTATION,
+                    LifecyclePhase.RESULT_SUMMARY,
+                    LifecyclePhase.SAVE_PROGRESS_PROMPT,
+                },
+                settled=settled,
+            )
 
         def _advance(
-            self, frames: int, selected: MenuItem | None, *, terminal: bool = False
+            self,
+            frames: int,
+            selected: MenuItem | None,
+            *,
+            terminal: bool = False,
+            settled: bool = False,
         ) -> int:
             frame = self.state.frame + frames
             menu = replace(self.state.ui.menu, frame=frame, selected_item=selected)
             lifecycle = self.state.lifecycle
             battle = self.state.battle
+            versus_result = self.state.versus_result
             if terminal:
                 lifecycle = replace(
                     lifecycle,
-                    phase=LifecyclePhase.RESULT_SEQUENCE,
+                    phase=(
+                        LifecyclePhase.VICTORY_PRESENTATION
+                        if settled
+                        else LifecyclePhase.RESULT_SEQUENCE
+                    ),
                     battle_decode_safety=BattleDecodeSafety.BLOCKED,
                 )
                 battle = ObservedValue(ValueStatus.UNAVAILABLE, None, ("Terminal result",))
+                versus_result = self._result(settled)
             validation = replace(self.state.validation, frame=frame, lifecycle=lifecycle)
             ui = replace(
                 self.state.ui,
@@ -954,7 +996,12 @@ def test_confirm_yield_moves_left_from_no_to_yes(memory) -> None:
                 map_cursor=replace(self.state.ui.map_cursor, frame=frame),
             )
             self.state = replace(
-                self.state, frame=frame, validation=validation, ui=ui, battle=battle
+                self.state,
+                frame=frame,
+                validation=validation,
+                ui=ui,
+                battle=battle,
+                versus_result=versus_result,
             )
             return frame
 
@@ -967,8 +1014,87 @@ def test_confirm_yield_moves_left_from_no_to_yes(memory) -> None:
 
         assert bridge.keys == [32, 1]
         assert bridge.neutral_frames >= 30
-        assert terminal.lifecycle.phase is LifecyclePhase.RESULT_SEQUENCE
+        # The still-updating result records of the result-sequence phase are
+        # not a result: the wait runs on to the settled presentation phase.
+        assert terminal.lifecycle.phase is LifecyclePhase.VICTORY_PRESENTATION
         assert terminal.battle.status is ValueStatus.UNAVAILABLE
+        assert terminal.versus_result is not None
+        assert all(result.outcome is not VersusOutcome.UNKNOWN for result in terminal.versus_result)
+
+    asyncio.run(run())
+
+
+def test_confirm_yield_accepts_an_ambiguous_terminal_result(memory) -> None:
+    """A settled presentation phase ends the wait even when the records stay unknown.
+
+    Finished matches with unreadable or ambiguous result records must stay
+    finished instead of exhausting the frame budget and rolling back.
+    """
+
+    class FakeBridge:
+        def __init__(self, state: GameState) -> None:
+            lifecycle = replace(state.lifecycle, phase=LifecyclePhase.BATTLE_ENGINE_UNRESOLVED)
+            state = replace(
+                state,
+                validation=replace(state.validation, lifecycle=lifecycle),
+            )
+            self.state = replace(
+                state,
+                ui=replace(
+                    state.ui,
+                    menu=MenuObservation(
+                        state.frame,
+                        MenuFamily.CONFIRMATION,
+                        selected_item=MenuItem.YES,
+                        actionable=True,
+                        items=(MenuItem.YES, MenuItem.NO),
+                        confirmation_kind="yield",
+                    ),
+                ),
+            )
+            self.keys: list[int] = []
+
+        async def observe(self) -> GameState:
+            return self.state
+
+        async def press_keys(self, keys: int, frames: int) -> int:
+            assert keys == 1
+            self.keys.append(keys)
+            frame = self.state.frame + frames
+            lifecycle = replace(
+                self.state.lifecycle,
+                phase=LifecyclePhase.RESULT_SUMMARY,
+                battle_decode_safety=BattleDecodeSafety.BLOCKED,
+            )
+            self.state = replace(
+                self.state,
+                frame=frame,
+                validation=replace(self.state.validation, frame=frame, lifecycle=lifecycle),
+                ui=replace(
+                    self.state.ui,
+                    frame=frame,
+                    menu=replace(self.state.ui.menu, frame=frame),
+                    map_cursor=replace(self.state.ui.map_cursor, frame=frame),
+                ),
+                battle=ObservedValue(ValueStatus.UNAVAILABLE, None, ("Terminal result",)),
+                versus_result=None,
+            )
+            return frame
+
+        async def advance_frames(self, frames: int) -> int:
+            return self.state.frame
+
+    async def run() -> None:
+        state = decode_snapshot(snapshot(memory))
+        bridge = FakeBridge(state)
+        navigator = ActionNavigator(bridge, bridge.observe)
+
+        terminal = await navigator.confirm_yield()
+
+        assert bridge.keys == [1]
+        assert terminal.lifecycle.phase is LifecyclePhase.RESULT_SUMMARY
+        assert terminal.battle.status is ValueStatus.UNAVAILABLE
+        assert terminal.versus_result is None
 
     asyncio.run(run())
 

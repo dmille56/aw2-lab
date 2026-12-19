@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 from test_replay import saved_run
 from test_state_validation import memory as memory  # noqa: PLC0414
 
@@ -418,6 +418,150 @@ def test_validate_sandbox_roster_rejects_an_unsupported_provider_behind_a_local_
         tournament.validate_sandbox_roster(bracket)
 
 
+COMPUTER_ROSTER = (tournament.COMPUTER_MODEL, *MODELS[1:4])
+
+
+def computer_event(**settings):
+    config = tournament.TournamentConfig(size=4, models=COMPUTER_ROSTER, seed=42)
+    return tournament.Tournament.create(config, tournament.PlaySettings(**settings))
+
+
+def test_computer_entrant_round_trips_through_the_report(tmp_path):
+    bracket = computer_event()
+    assert tournament.COMPUTER_MODEL in bracket.config.models
+    tournament.write_report(tmp_path, bracket)
+    resumed = tournament.read_report(tmp_path)
+    assert resumed.config.models == bracket.config.models
+    assert any(tournament.computer_seats(game) for game in resumed.games)
+
+
+def test_game_match_configuration_marks_only_the_computer_seat():
+    bracket = computer_event()
+    computer_game = next(game for game in bracket.games if tournament.computer_seats(game))
+    model_game = next(game for game in bracket.games if not tournament.computer_seats(game))
+    (seat,) = tournament.computer_seats(computer_game)
+    config = tournament.game_match_configuration(bracket, computer_game)
+    assert {player.slot: player.control for player in config.players} == {
+        PlayerSlot.SLOT_1.value: "computer" if seat is PlayerSlot.SLOT_1 else "external",
+        PlayerSlot.SLOT_2.value: "computer" if seat is PlayerSlot.SLOT_2 else "external",
+    }
+    other = tournament.game_match_configuration(bracket, model_game)
+    assert all(player.control == "external" for player in other.players)
+
+
+def test_game_match_configuration_keeps_the_scheduled_map():
+    config = tournament.TournamentConfig(
+        size=4, models=COMPUTER_ROSTER, seed=42, maps=("sabre_range", "bean_island")
+    )
+    bracket = tournament.Tournament.create(config, tournament.PlaySettings())
+    game = next(
+        candidate
+        for candidate in bracket.games
+        if candidate.map is not None and tournament.computer_seats(candidate)
+    )
+    resolved = tournament.game_match_configuration(bracket, game)
+    assert resolved.map_id == game.map
+    assert sum(player.control == "computer" for player in resolved.players) == 1
+
+
+@pytest.mark.anyio
+async def test_execute_launches_the_computer_seat_without_a_model(tmp_path, monkeypatch):
+    bracket = computer_event()
+    game = next(candidate for candidate in bracket.games if tournament.computer_seats(candidate))
+    (seat,) = tournament.computer_seats(game)
+    other = 2 if seat is PlayerSlot.SLOT_1 else 1
+    launch = AsyncMock()
+
+    async def run_one(directory, tournament, play_game, stop):
+        await play_game(game, directory / "trial", None, None, None, None, None)
+
+    monkeypatch.setattr(tournament, "run_tournament", run_one)
+    monkeypatch.setattr(play, "run", launch)
+    monkeypatch.setattr(play, "stop_on_signals", lambda _stop: nullcontext())
+    await tournament.execute(SimpleNamespace(open_browser=False), tmp_path, bracket)
+    args = launch.await_args.args[0]
+    config = launch.await_args.kwargs["config"]
+    assert {player.slot: player.control for player in config.players}[seat.value] == "computer"
+    assert getattr(args, f"model_{seat.value[-1]}") is None
+    assert getattr(args, f"model_{other}") == getattr(game, f"slot_{other}")
+
+
+@pytest.mark.anyio
+async def test_computer_seat_records_zero_inference_cost(tmp_path):
+    bracket = computer_event()
+    game = next(candidate for candidate in bracket.games if tournament.computer_seats(candidate))
+    (computer_slot,) = tournament.computer_seats(game)
+    model_slot = PlayerSlot.SLOT_2 if computer_slot is PlayerSlot.SLOT_1 else PlayerSlot.SLOT_1
+    stop = asyncio.Event()
+
+    async def play_game(candidate, directory, ready, record, record_cost, observe, record_timing):
+        match_id = uuid4()
+        ready(match_id)
+        if candidate is game:
+            record_cost(model_slot, InferenceCost(Decimal("0.01"), reported=True))
+            record(tournament.GameResult(match_id=match_id, outcome=model_slot.value))
+            stop.set()
+        else:
+            record(tournament.GameResult(match_id=match_id, outcome="draw"))
+
+    await tournament.run_tournament(tmp_path, bracket, play_game, stop)
+    [attempt] = game.attempts
+    assert attempt.costs[computer_slot] == InferenceCost(Decimal(0), reported=True)
+    costs = bracket.inference_costs()
+    assert costs.models[tournament.COMPUTER_MODEL].display() == "$0.000000"
+    assert costs.games[game.id].display() == "$0.010000"
+    report = json.loads((tmp_path / tournament.REPORT_NAME).read_text())
+    assert report["costs"]["models"][tournament.COMPUTER_MODEL]["usd"] == "0"
+    assert bracket.status == "paused"
+
+
+def test_computer_seat_cost_stays_zero_without_recorded_attempt_costs():
+    # An interrupted attempt never records costs; the native computer seat
+    # still contributes its exact zero while the model seat beside it stays
+    # the only missing cost data.
+    bracket = computer_event()
+    game = next(candidate for candidate in bracket.games if tournament.computer_seats(candidate))
+    game.attempts.append(tournament.Attempt(directory="abandoned"))
+    costs = bracket.inference_costs()
+    assert costs.games[game.id].display() == "$0.000000 (partial)"
+    assert costs.models[tournament.COMPUTER_MODEL].display() == "$0.000000"
+    model = game.slot_2 if tournament.computer_seats(game)[0] is PlayerSlot.SLOT_1 else game.slot_1
+    assert costs.models[model].display() == "unavailable"
+    assert costs.total.display() == "$0.000000 (partial)"
+
+
+def test_results_standings_and_elo_count_the_computer_entrant():
+    bracket = computer_event()
+    game = next(candidate for candidate in bracket.games if tournament.computer_seats(candidate))
+    (computer_slot,) = tournament.computer_seats(game)
+    score(game, "slot_1" if computer_slot is PlayerSlot.SLOT_1 else "slot_2")
+    standings = {row.model: row for rows in bracket.group_standings().values() for row in rows}
+    assert standings[tournament.COMPUTER_MODEL].wins == 1
+    ratings = {row.model: row for row in bracket.ratings()}
+    assert ratings[tournament.COMPUTER_MODEL].elo > tournament.INITIAL_ELO
+    assert ratings[tournament.COMPUTER_MODEL].wins == 1
+    assert sum(row.elo for row in ratings.values()) == pytest.approx(6000)
+
+
+def test_validate_sandbox_roster_ignores_the_computer_entrant(monkeypatch):
+    monkeypatch.delenv("AW2_PI_LOCAL_BASE_URL", raising=False)
+    bracket = tournament.Tournament.create(
+        tournament.TournamentConfig(
+            size=4,
+            models=(
+                tournament.COMPUTER_MODEL,
+                "openai/model-a",
+                "openai/model-b",
+                "openai/model-c",
+            ),
+            seed=42,
+        ),
+        tournament.PlaySettings(sandbox_pi=True, thinking="off"),
+    )
+    tournament.validate_sandbox_roster(bracket)
+    tournament.validate_sandbox_roster(bracket, tournament.unscored_models(bracket))
+
+
 def test_resume_does_not_require_the_local_server_for_eliminated_entrants(tmp_path, monkeypatch):
     models = (
         *SANDBOXED_LOCAL_MODELS,
@@ -515,6 +659,8 @@ def test_playoff_series_counts_each_model_across_the_slot_swap():
         {"models": MODELS[:3]},
         {"models": (MODELS[0],) * 4},
         {"models": (*MODELS[:3], "unqualified")},
+        {"models": (*MODELS[:3], "Computer")},
+        {"models": ("computer", "computer", MODELS[1], MODELS[2])},
         {"map": "four_corners"},
         {"maps": ("sabre_range",)},
         {"maps": ("sabre_range", "sabre_range")},
@@ -1062,3 +1208,121 @@ async def test_live_runner_collects_result_and_issues_read_only_view(tmp_path, m
     async with httpx.AsyncClient(timeout=1, trust_env=False) as client:
         with pytest.raises(httpx.ConnectError):
             await client.get(metadata["base_url"] + "/health")
+
+
+@pytest.mark.skipif(
+    os.environ.get("AW2_RUN_TOURNAMENT_TESTS") != "1" or not os.environ.get("AW2_ROM_PATH"),
+    reason="set AW2_RUN_TOURNAMENT_TESTS=1 and AW2_ROM_PATH for real mGBA games",
+)
+@pytest.mark.anyio
+async def test_live_tournament_plays_a_computer_entrant_game(tmp_path, monkeypatch):
+    """A scripted model host plays one seat while the computer entrant plays inside mGBA."""
+    bracket = tournament.Tournament.create(
+        tournament.TournamentConfig(size=4, models=COMPUTER_ROSTER, seed=42, map="bean_island"),
+        tournament.PlaySettings(),
+    )
+    game = next(candidate for candidate in bracket.games if tournament.computer_seats(candidate))
+    (computer_slot,) = tournament.computer_seats(game)
+    model_slot = PlayerSlot.SLOT_2 if computer_slot is PlayerSlot.SLOT_1 else PlayerSlot.SLOT_1
+    run_directory = tmp_path / "match"
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    (assets / "index.html").write_text('<meta name="aw2-local-launch" content="1">')
+    arguments = [
+        "ai-vs-ai",
+        "--run-dir",
+        str(run_directory),
+        "--client-dist",
+        str(assets),
+        "--pi-bin",
+        "true",
+        "--thinking",
+        "medium",
+        "--startup-timeout",
+        "300",
+        "--no-browser",
+    ]
+    profile = os.environ.get("AW2_SAVE_PROFILE_PATH")
+    if profile:
+        arguments += ["--save-profile", profile]
+    options = play.parser().parse_args(arguments)
+    options.open_browser = False
+    attempt = tournament.Attempt(
+        directory="games",
+        costs={},
+        started_at=datetime.now(UTC),
+        turn_metrics={},
+    )
+    game.attempts.append(attempt)
+    hosts: list[PlayerSlot] = []
+    first_state = None
+
+    async def scripted_host(*, slot, token, match_id, base_url, **_):
+        hosts.append(slot)
+        nonlocal first_state
+        async with AsyncAW2Client(base_url, credential=SecretStr(token)) as client:
+            played = 0
+            while played < 3:
+                state = await client.wait_for_turn(match_id, slot, timeout=300)
+                if state.summary.lifecycle is not MatchLifecycle.PLAYABLE:
+                    return
+                battle = state.observation.game_state.battle.value
+                assert battle is not None and battle.active_player_slot == int(slot.value[-1])
+                if first_state is None:
+                    first_state = state
+                # End two turns, then surrender so the game finishes with the
+                # computer seat as the verified winner.
+                action = SurrenderAction() if played == 2 else EndTurnAction()
+                receipt = await client.submit(match_id, state.summary.revision, action)
+                result = await client.wait_for_command(match_id, receipt.command_id, timeout=120)
+                assert result.status is CommandStatus.COMPLETED, result
+                played += 1
+
+    monkeypatch.setattr(play, "ai_player", scripted_host)
+    monkeypatch.setattr(play.shutil, "which", lambda executable: "/nix/store/pi")
+
+    async def run_one(directory, run, play_game, stop):
+        def ready(match_id):
+            attempt.match_id = match_id
+            tournament.write_report(directory, run)
+
+        def record(result):
+            attempt.status = "completed"
+            game.result = result
+
+        await play_game(
+            game,
+            directory / attempt.directory,
+            ready,
+            record,
+            lambda *_: None,
+            attempt.observe,
+            lambda *_: None,
+        )
+        # Persist the recorded result so the saved report carries the outcome.
+        tournament.write_report(directory, run)
+
+    monkeypatch.setattr(tournament, "run_tournament", run_one)
+    async with asyncio.timeout(900):
+        await tournament.execute(options, tmp_path, bracket)
+    # Only the model seat got a host; the computer seat was never hosted. The
+    # launcher records the attempt inside its own run directory, not --run-dir.
+    assert hosts == [model_slot]
+    assert not (tmp_path / "games" / f"{computer_slot.value}.token").exists()
+    assert (tmp_path / "games" / f"{model_slot.value}.token").is_file()
+    assert (tmp_path / "games" / "match.json").is_file()
+    controls = {player.slot: player.control for player in first_state.summary.configuration.players}
+    assert controls == {
+        PlayerSlot.SLOT_1.value: "computer" if computer_slot is PlayerSlot.SLOT_1 else "external",
+        PlayerSlot.SLOT_2.value: "computer" if computer_slot is PlayerSlot.SLOT_2 else "external",
+    }
+    battle = first_state.observation.game_state.battle.value
+    assert {player.slot: player.control_type for player in battle.players} == {
+        int(computer_slot.value[-1]): 2,
+        int(model_slot.value[-1]): 1,
+    }
+    # The computer seat's win was recorded from the authoritative AW2 result.
+    assert game.result is not None and game.result.outcome == computer_slot.value
+    assert game.winner == tournament.COMPUTER_MODEL
+    saved = tournament.read_report(tmp_path)
+    assert saved.games[saved.games.index(game)].result == game.result

@@ -1001,21 +1001,26 @@ def test_consistent_retained_data_is_unavailable_in_menus_and_results(memory, sc
 
 
 @pytest.mark.parametrize(
-    ("script", "markers", "teams", "day_limit", "expected"),
+    ("script", "markers", "teams", "day_limit", "expected", "controls"),
     [
-        (0x08615CB0, (0, 5), (0, 1), None, ("win", "loss")),
-        (0x08615CB0, (5, 0), (0, 1), None, ("loss", "win")),
-        (0x084C327C, (0, 0, 5, 5), (0, 1, 2, 3), 5, ("win", "win", "loss", "loss")),
-        (0x08615CB0, (0, 0, 5, 5), (0, 0, 1, 1), None, ("win", "win", "loss", "loss")),
-        (0x084C327C, (0, 0), (0, 1), 5, ("draw", "draw")),
-        (0x084C327C, (0, 0), (0, 1), None, ("unknown", "unknown")),
-        (0x08615CB0, (0, 0), (0, 1), 5, ("unknown", "unknown")),
-        (0x0849D56C, (0, 5), (0, 1), 5, ("unknown", "unknown")),
-        (0x08615CB0, (0, 6), (0, 1), 5, ("unknown", "unknown")),
-        (0x08615CB0, (5, 5), (0, 1), 5, ("unknown", "unknown")),
+        (0x08615CB0, (0, 5), (0, 1), None, ("win", "loss"), (1, 1)),
+        (0x08615CB0, (5, 0), (0, 1), None, ("loss", "win"), (1, 1)),
+        (0x084C327C, (0, 0, 5, 5), (0, 1, 2, 3), 5, ("win", "win", "loss", "loss"), (1,) * 4),
+        (0x08615CB0, (0, 0, 5, 5), (0, 0, 1, 1), None, ("win", "win", "loss", "loss"), (1,) * 4),
+        (0x084C327C, (0, 0), (0, 1), 5, ("draw", "draw"), (1, 1)),
+        (0x084C327C, (0, 0), (0, 1), None, ("unknown", "unknown"), (1, 1)),
+        (0x08615CB0, (0, 0), (0, 1), 5, ("unknown", "unknown"), (1, 1)),
+        (0x0849D56C, (0, 5), (0, 1), 5, ("unknown", "unknown"), (1, 1)),
+        (0x08615CB0, (0, 6), (0, 1), 5, ("unknown", "unknown"), (1, 1)),
+        (0x08615CB0, (5, 5), (0, 1), 5, ("unknown", "unknown"), (1, 1)),
+        # A computer seat keeps its computer control byte on the result screen.
+        (0x08615CB0, (0, 5), (0, 1), None, ("win", "loss"), (1, 2)),
+        (0x08615CB0, (5, 0), (0, 1), None, ("loss", "win"), (2, 1)),
     ],
 )
-def test_versus_result_uses_terminal_records(memory, script, markers, teams, day_limit, expected):
+def test_versus_result_uses_terminal_records(
+    memory, script, markers, teams, day_limit, expected, controls
+):
     _, ewram, iwram = memory
     config = FixedMatchConfiguration(
         map_id="four_corners" if len(teams) == 4 else "bean_island",
@@ -1029,11 +1034,11 @@ def test_versus_result_uses_terminal_records(memory, script, markers, teams, day
     iwram[0x3FC1:0x3FC3] = bytes((3, MAPS_BY_ID[config.map_id].rom_id))
     iwram[0x3FF0] = day_limit or 0
     pack_into("<H", iwram, 0x4080, 5)
-    for slot, (marker, team) in enumerate(zip(markers, teams, strict=True), 1):
+    for slot, (marker, team, control) in enumerate(zip(markers, teams, controls, strict=True), 1):
         base = 0x23284 + slot * 60
         pack_into("<H", ewram, base + 0x14, marker)
         ewram[base + 0x1A] = slot
-        ewram[base + 0x1B] = 1
+        ewram[base + 0x1B] = control
         ewram[base + 0x2A] = team
     live_state = decode_snapshot(snapshot(memory), versus=config)
     assert live_state.versus_result is None

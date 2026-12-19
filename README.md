@@ -215,7 +215,12 @@ co = "andy"
 day_limit = 30
 ```
 
-Only `size` and `models` are required. Every model uses the same CO, Andy by
+Only `size` and `models` are required. One entrant may also be the literal
+`computer`, which seats the built-in AW2 computer AI in that competitor's
+games; its turns resolve inside the emulator with no Pi model host, and its
+inference cost is recorded as exactly zero beside the model-host costs. At
+most one entrant can be the computer, and it competes for the same standings
+and Elo as the hosted models. Every model uses the same CO, Andy by
 default. Sabre Range is the default map. It has a compact 15×11 board with
 mirrored terrain and property ownership. Omitting `seed` generates and records
 a random one. The same roster and seed reproduce the group draw. Use any
