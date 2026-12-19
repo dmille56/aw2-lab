@@ -17,6 +17,19 @@ matching the SSE event name, and `payload`:
 | `snapshot` | Complete `StateResponse`; envelope also includes `resync` |
 | `match.updated` | Complete `StateResponse` after lifecycle, slot, or committed-boundary changes |
 | `command.updated` | Complete `CommandResult` for queued, running, or terminal status |
+| `power.updated` | `PowerActivation` announcing a CO Power a computer seat activated inside its automatic turn window |
+
+`power.updated` announcements are transient: they are delivered only to live
+subscribers between the committed state and the terminal command result of the
+command that resolved the automatic window, and they never enter replay history,
+move the channel cursor, or reach reconnecting subscribers. Computer turns
+resolve inside mGBA between committed boundaries, so their power activations
+never appear in a published state diff; the server detects them from the
+intermediate resolution samples and announces the seat, CO, and `co_power` or
+`super_power` kind with the resulting committed revision. Clients should treat
+them as best-effort announcements rather than match state. Their event IDs are
+not replayable, so clients must not use a `power.updated` ID as a
+`Last-Event-ID` reconnect cursor.
 
 The typed schemas live in `aw2_lab.match_events`; OpenAPI exposes their JSON
 schema as `x-event-schema` on the event stream's content schema. These shared

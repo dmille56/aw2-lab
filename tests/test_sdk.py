@@ -13,8 +13,14 @@ from test_match_controller import run_async_test
 from test_state_validation import memory as memory  # noqa: PLC0414
 
 from aw2_lab.api_contract import VERIFIED_CONFIGURATION
-from aw2_lab.match_contract import CommandResult, CommandStatus, EndTurnAction, PlayerSlot
-from aw2_lab.match_events import SnapshotEvent
+from aw2_lab.match_contract import (
+    CommandResult,
+    CommandStatus,
+    EndTurnAction,
+    PlayerSlot,
+    PowerActivation,
+)
+from aw2_lab.match_events import PowerUpdatedEvent, SnapshotEvent
 from aw2_lab.sdk import APIError, AsyncAW2Client, ProtocolError, TransportError, WaitTimeout
 
 
@@ -208,6 +214,58 @@ async def test_sdk_sse_reconnect_cursor_snapshot_resync_and_wait_completion(
             assert result.status is CommandStatus.COMPLETED
             assert cursors == [None, "run:1"]
             assert all(s.closed for s in streams)
+    finally:
+        await runtime.controller.stop()
+
+
+@run_async_test
+async def test_sdk_does_not_reconnect_from_a_transient_power_announcement_id(
+    memory, tmp_path, monkeypatch
+):
+    _app, runtime, public, match_id, operator, _ = await setup(memory, tmp_path, monkeypatch)
+    try:
+        state = await public.state(operator, match_id)
+        snapshot_event = SnapshotEvent(
+            match_id=match_id, event_id="run:1", payload=state, resync=False
+        )
+        announcement = PowerUpdatedEvent(
+            match_id=match_id,
+            event_id="run:2",
+            payload=PowerActivation(
+                match_id=match_id,
+                revision=1,
+                slot=PlayerSlot.SLOT_2,
+                co_id=2,
+                power="super_power",
+            ),
+        )
+        cursors = []
+        reconnected = asyncio.Event()
+
+        def handler(request):
+            cursors.append(request.headers.get("last-event-id"))
+            if len(cursors) == 1:
+                stream = Chunks([frame(snapshot_event), frame(announcement)])
+            else:
+                reconnected.set()
+                stream = Chunks([], hang=True)
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=stream)
+
+        async with AsyncAW2Client(transport=httpx.MockTransport(handler), retry_delay=0.001) as sdk:
+            stream = sdk.events(match_id)
+            events = [await stream.__anext__(), await stream.__anext__()]
+            # Resuming iteration reconnects after the closed stream; the
+            # reconnect must carry the last replayable cursor, not the
+            # transient announcement's ID.
+            resumed = asyncio.create_task(stream.__anext__())
+            await asyncio.wait_for(reconnected.wait(), 2)
+            resumed.cancel()
+            try:
+                await resumed
+            except asyncio.CancelledError:
+                pass
+            assert cursors == [None, "run:1"]
+            assert [event.event for event in events] == ["snapshot", "power.updated"]
     finally:
         await runtime.controller.stop()
 

@@ -1,6 +1,7 @@
 import validateIdentity from "./generated/validate-identity.js";
 import validateReceipt from "./generated/validate-receipt.js";
 import validateResult from "./generated/validate-result.js";
+import validatePowerActivation from "./generated/validate-power-activation.js";
 import type { components } from "./generated/api";
 export type MatchIdentity = components["schemas"]["MatchIdentityResponse"];
 import { getApiBase } from "./transport";
@@ -19,6 +20,13 @@ type GameplayCommandRequest = components["schemas"]["GameplayCommandRequest"];
 type CommandReceipt = components["schemas"]["CommandReceipt"];
 type CommandResult = components["schemas"]["CommandResult"];
 type CommandStatus = components["schemas"]["CommandStatus"];
+
+/** A live, non-replayed computer-seat power activation announcement. */
+export type PowerAnnouncement = components["schemas"]["PowerActivation"];
+export interface PowerNotice {
+  event_id: string;
+  announcement: PowerAnnouncement;
+}
 
 export interface CommandProgress {
   request: GameplayCommandRequest;
@@ -48,6 +56,7 @@ interface Connection {
   abort: AbortController;
   refreshing: Promise<void> | null;
   again: boolean;
+  seenPowerEventIds: Set<string>;
 }
 export interface ViewState {
   aiPlayers?: ReturnType<typeof readAIPlayers>;
@@ -56,6 +65,8 @@ export interface ViewState {
   identity: MatchIdentity | null;
   capabilities: CapabilitiesResponse | null;
   command: CommandProgress | null;
+  /** Live, non-replayed computer-seat power activation announcements. */
+  powerAnnouncements: PowerNotice[];
   connected: boolean;
   ready: boolean;
   status: string;
@@ -101,6 +112,7 @@ export class MatchSession {
     identity: null,
     capabilities: null,
     command: null,
+    powerAnnouncements: [],
     connected: false,
     ready: false,
     status: "Open a snapshot or connect to a match",
@@ -153,6 +165,7 @@ export class MatchSession {
       identity: null,
       capabilities: null,
       command: null,
+      powerAnnouncements: [],
       connected: false,
       ready: false,
       status,
@@ -348,9 +361,14 @@ export class MatchSession {
                 .map((line) => line.slice(5).trimStart())
                 .join("\n");
               if (data) {
-                if (lines.includes("event: command.updated"))
-                  this.reconcileCommandEvent(c, data);
-                await this.refresh(c);
+                const commandFrame = lines.includes("event: command.updated");
+                const powerFrame = lines.includes("event: power.updated");
+                if (commandFrame) this.reconcileCommandEvent(c, data);
+                if (powerFrame) this.powerAnnouncement(c, data);
+                // Transient power announcements carry no committed state, so
+                // they skip the state refetch; a failing refetch would drop
+                // the stream and lose the non-replayable announcement.
+                if (!powerFrame || commandFrame) await this.refresh(c);
               }
             }
           }
@@ -373,6 +391,33 @@ export class MatchSession {
       }
     }
   }
+  /** Records a transient computer-seat power announcement without a state refetch. */
+  private powerAnnouncement(c: Connection, data: string) {
+    // Buffered frames can finish processing after this connection was
+    // replaced by a disconnect or a newer match.
+    if (this.connection !== c) return;
+    let event: unknown;
+    try {
+      event = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (typeof event !== "object" || event === null || !("payload" in event))
+      return;
+    const envelope = event as { event_id?: unknown; payload?: unknown };
+    const eventId = envelope.event_id;
+    if (typeof eventId !== "string" || c.seenPowerEventIds.has(eventId)) return;
+    if (!validatePowerActivation(envelope.payload)) return;
+    const announcement = envelope.payload as PowerAnnouncement;
+    if (announcement.match_id !== c.id) return;
+    c.seenPowerEventIds.add(eventId);
+    this.update({
+      powerAnnouncements: [
+        ...this.state.powerAnnouncements,
+        { event_id: eventId, announcement },
+      ].slice(-8),
+    });
+  }
   connect = async (id: string, token: string) => {
     id = id.trim().toLowerCase();
     this.disconnect("Connecting…");
@@ -386,6 +431,7 @@ export class MatchSession {
       abort: new AbortController(),
       refreshing: null,
       again: false,
+      seenPowerEventIds: new Set<string>(),
     };
     this.connection = c;
     this.update({ connected: true });
@@ -442,6 +488,7 @@ export class MatchSession {
       abort: new AbortController(),
       refreshing: null,
       again: false,
+      seenPowerEventIds: new Set<string>(),
     };
     this.connection = c;
     previous.abort.abort();

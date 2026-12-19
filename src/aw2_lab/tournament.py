@@ -34,7 +34,7 @@ from aw2_lab.checkpoint import CheckpointError
 from aw2_lab.checkpoint_store import CheckpointStore
 from aw2_lab.map_catalog import MAPS_BY_ID, MapId
 from aw2_lab.match_contract import CoId, CommandStatus, MatchLifecycle, PlayerSlot
-from aw2_lab.match_events import CommandUpdatedEvent, MatchEvent
+from aw2_lab.match_events import CommandUpdatedEvent, MatchEvent, PowerUpdatedEvent
 from aw2_lab.pi_sandbox import (
     is_local_model,
     resolve_seat_thinking,
@@ -178,6 +178,9 @@ class Attempt(TournamentModel):
     turn_metrics: dict[PlayerSlot, TurnMetrics] | None = None
 
     def observe(self, event: MatchEvent) -> None:
+        if isinstance(event, PowerUpdatedEvent):
+            # Transient power announcements carry no match progress.
+            return
         if isinstance(event, CommandUpdatedEvent):
             command = event.payload
             if (

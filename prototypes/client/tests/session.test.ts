@@ -672,3 +672,73 @@ it("skips a cost poll while an earlier cost read is still in flight", async () =
     vi.useRealTimers();
   }
 });
+
+it("records live power announcements and ignores duplicates or foreign matches", async () => {
+  const events = pending<ReadableStreamDefaultController<Uint8Array>>();
+  server(() => response(fixture));
+  const baseFetch = globalThis.fetch;
+  const fetcher = vi.fn((url: string, init: RequestInit) => {
+    if (url.endsWith("/events"))
+      return Promise.resolve(
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              events.resolve(controller);
+              init.signal?.addEventListener("abort", () => controller.close(), {
+                once: true,
+              });
+            },
+          }),
+        ),
+      );
+    return baseFetch(url, init);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const view = session();
+  await view.connect(fixture.summary.match_id, "private");
+  const stream = await events.promise;
+  const send = (event: unknown) =>
+    stream.enqueue(
+      new TextEncoder().encode(
+        `event: power.updated\ndata: ${JSON.stringify(event)}\n\n`,
+      ),
+    );
+  const announcement = {
+    event: "power.updated",
+    event_id: "00000000-0000-4000-8000-0000000000b1",
+    match_id: fixture.summary.match_id,
+    payload: {
+      contract_version: 1,
+      match_id: fixture.summary.match_id,
+      revision: 2,
+      slot: "slot_2",
+      co_id: 2,
+      power: "super_power",
+    },
+  };
+  send(announcement);
+  await vi.waitFor(() =>
+    expect(view.getSnapshot().powerAnnouncements).toHaveLength(1),
+  );
+  // A duplicate delivery and a foreign match never add a second notice.
+  send(announcement);
+  send({
+    ...announcement,
+    event_id: "00000000-0000-4000-8000-0000000000b2",
+    payload: {
+      ...announcement.payload,
+      match_id: fixture.summary.match_id.replace(/0001$/, "0002"),
+    },
+  });
+  send({
+    ...announcement,
+    payload: { ...announcement.payload, power: "instant" },
+  });
+  await vi.waitFor(() =>
+    expect(view.getSnapshot().powerAnnouncements).toHaveLength(1),
+  );
+  expect(view.getSnapshot().powerAnnouncements[0]).toEqual({
+    event_id: "00000000-0000-4000-8000-0000000000b1",
+    announcement: announcement.payload,
+  });
+});

@@ -37,6 +37,7 @@ from aw2_lab.match_contract import (
     PlayerSlot,
 )
 from aw2_lab.match_controller import MatchController, MutationOutcome
+from aw2_lab.match_events import PowerActivation
 from aw2_lab.playable_runtime import PlayableRuntime
 from aw2_lab.ui_state import MenuFamily, MenuItem
 
@@ -348,6 +349,68 @@ async def test_dispatch_uses_current_tracker_after_restore_and_commits_boundary(
         assert runtime.store.current().command_result == result
         assert result.resulting_revision == restored.resulting_revision + 1
     finally:
+        await public.controller.stop()
+
+
+@run_async_test
+async def test_gameplay_command_preserves_executor_power_announcements(
+    memory, tmp_path, monkeypatch
+):
+    import aw2_lab.playable_runtime as module
+    from aw2_lab.match_observation import ObservedPowerActivation
+
+    _runtime, public, match_id, operator, bridge = await setup(memory, tmp_path)
+
+    class AnnouncingExecutor:
+        def __init__(self, navigator, tracker, *_runtime_args):
+            self.tracker = tracker
+
+        async def execute(self, request, observation):
+            bridge.frame += 1
+            return MutationOutcome(
+                observation=self.tracker.commit_boundary(await bridge.decoded()),
+                lifecycle=MatchLifecycle.PLAYABLE,
+                power_activations=(ObservedPowerActivation(slot=2, co_id=2, power="super_power"),),
+            )
+
+    monkeypatch.setattr(module, "EndTurnActionExecutor", AnnouncingExecutor)
+    player = public.authenticate(token("p"))
+    subscription = await public.subscribe_events(player, match_id)
+    await subscription.next()
+    try:
+        start = await public.start(operator, match_id, start_request())
+        await public.wait_for_command(operator, match_id, start.command_id, timeout=2)
+        command = await public.submit(
+            player,
+            match_id,
+            GameplayCommandRequest(
+                request_id=uuid4(),
+                expected_revision=1,
+                action={"kind": "end_turn"},
+            ),
+        )
+        result = await public.wait_for_command(player, match_id, command.command_id, timeout=2)
+        assert result.status is CommandStatus.COMPLETED
+        events = []
+        while True:
+            event = (await subscription.next()).event
+            events.append(event)
+            if (
+                event.event == "command.updated"
+                and event.payload.command_id == command.command_id
+                and event.payload.status is CommandStatus.COMPLETED
+            ):
+                break
+        announcement = next(event for event in events if event.event == "power.updated")
+        assert announcement.payload == PowerActivation(
+            match_id=match_id,
+            revision=2,
+            slot=PlayerSlot.SLOT_2,
+            co_id=2,
+            power="super_power",
+        )
+    finally:
+        subscription.close()
         await public.controller.stop()
 
 

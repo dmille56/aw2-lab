@@ -13,7 +13,9 @@ from aw2_lab.match_observation import (
     IdentityStatus,
     MatchObservation,
     MatchObservationTracker,
+    PowerActivationCollector,
     TurnIdentitySampler,
+    TurnResolutionSampler,
 )
 from aw2_lab.ui_state import MenuItem
 
@@ -47,11 +49,18 @@ class SurrenderActionExecutor:
         computer_seats = any(
             player.control_type == 2 for player in observation.game_state.battle.value.players
         )
+        powers = PowerActivationCollector()
         if computer_seats:
+            # Seed the baseline from the committed records so an activation
+            # already present in the window's first sample is still announced.
+            powers.seed(observation.game_state.battle.value.players)
+            # Remaining computer seats can still resolve automatic turns after
+            # the yield; watch the raw player records so their power activations
+            # are announced despite the unpublished resolution window.
             result = await self.navigator.confirm_yield(
                 frame_budget=self.navigator.limits.cpu_resolution_frame_budget,
                 wall_timeout=self.navigator.limits.cpu_wall_timeout,
-                identity_sampler=TurnIdentitySampler(self.tracker),
+                identity_sampler=TurnResolutionSampler(TurnIdentitySampler(self.tracker), powers),
             )
         else:
             result = await self.navigator.confirm_yield()
@@ -65,7 +74,13 @@ class SurrenderActionExecutor:
             ):
                 raise RuntimeError("Yield did not advance to another player")
             return MutationOutcome(
-                observation=self.tracker.commit_boundary(result), lifecycle=MatchLifecycle.PLAYABLE
+                observation=self.tracker.commit_boundary(result),
+                lifecycle=MatchLifecycle.PLAYABLE,
+                power_activations=tuple(powers.activations),
             )
         terminal = self.tracker.commit_terminal_boundary(result)
-        return MutationOutcome(observation=terminal, lifecycle=MatchLifecycle.FINISHED)
+        return MutationOutcome(
+            observation=terminal,
+            lifecycle=MatchLifecycle.FINISHED,
+            power_activations=tuple(powers.activations),
+        )

@@ -41,7 +41,13 @@ from aw2_lab.match_contract import (
     MatchLifecycle,
     PlayerSlot,
 )
-from aw2_lab.match_events import CommandUpdatedEvent, MatchEvent, MatchUpdatedEvent, SnapshotEvent
+from aw2_lab.match_events import (
+    CommandUpdatedEvent,
+    MatchEvent,
+    MatchUpdatedEvent,
+    PowerUpdatedEvent,
+    SnapshotEvent,
+)
 
 T = TypeVar("T", bound=BaseModel)
 TERMINAL = frozenset(
@@ -632,7 +638,11 @@ class AsyncAW2Client:
                                     raise ProtocolError("SSE framing disagrees with envelope")
                                 if identifier not in seen:
                                     yield event
-                                    cursor = identifier
+                                    # Transient power announcements never enter
+                                    # replay history, so their IDs are not valid
+                                    # reconnect cursors.
+                                    if not isinstance(event, PowerUpdatedEvent):
+                                        cursor = identifier
                                     seen.append(identifier)
                                 failures = 0
                                 if (

@@ -483,6 +483,25 @@ class CommandResult(ContractModel):
     checkpoint_id: UUID | None = None
 
 
+PowerKind = Literal["co_power", "super_power"]
+
+
+class PowerActivation(ContractModel):
+    """A CO Power activation observed inside an automatic computer-seat window.
+
+    Computer turns resolve inside mGBA between committed boundaries, so their
+    activations never appear in a published state diff. The server detects them
+    from the intermediate resolution samples and announces them with a
+    ``power.updated`` event instead.
+    """
+
+    match_id: UUID
+    revision: Revision
+    slot: PlayerSlot
+    co_id: int = Field(ge=0, le=18)
+    power: PowerKind
+
+
 class CheckpointStateArtifact(ContractModel):
     """Integrity and compatibility metadata for an opaque mGBA state blob."""
 

@@ -1,5 +1,6 @@
 """Coherent, conservative decoding of the documented AW2 memory subset."""
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from aw2_lab.aw2_unit_profiles import UNIT_PROFILES
@@ -45,6 +46,17 @@ from aw2_lab.state_validation import (
 )
 from aw2_lab.ui_state import observe_map_cursor, observe_menu
 from aw2_lab.unit_identity import UnitObservation
+
+
+@dataclass(frozen=True, slots=True)
+class PowerObservation:
+    """One validated player record's CO Power state, read from a raw RAM frame."""
+
+    slot: int
+    control_type: int
+    co_id: int
+    active_power: int
+    use_counter: int
 
 
 def decode_snapshot(
@@ -161,6 +173,42 @@ def decode_identity_observations(
             observations.append(
                 UnitObservation(reference=reference, unit_type=record[0], x=record[2], y=record[3])
             )
+    return tuple(observations)
+
+
+def decode_power_observations(
+    snapshot: BattleMemorySnapshot, report: BattleValidationReport
+) -> tuple[PowerObservation, ...] | None:
+    """Read active player records for power tracking, or report no information.
+
+    Live battle decoding stays gated to player turns, so computer-turn and
+    power-presentation frames carry no published battle data. The player
+    records still validate on every frame, and this probe reads their CO Power
+    bytes from the same verified snapshot. Inconsistent or out-of-phase frames
+    return None so callers treat the probe as missing information, never as
+    absence.
+    """
+    if (
+        report.lifecycle.phase not in _IDENTITY_PROBE_PHASES
+        or report.geometry.status is not ValidationStatus.VALID
+        or report.players.status is not ValidationStatus.VALID
+        or report.units.status is not ValidationStatus.VALID
+    ):
+        return None
+    observations = []
+    for slot in range(1, 5):
+        record = snapshot.read(PLAYER_BASE + slot * PLAYER_STRIDE, PLAYER_STRIDE)
+        if not record[0x1B]:
+            continue
+        observations.append(
+            PowerObservation(
+                slot=slot,
+                control_type=record[0x1B],
+                co_id=record[0x1D],
+                active_power=record[0x1E],
+                use_counter=record[0x25],
+            )
+        )
     return tuple(observations)
 
 

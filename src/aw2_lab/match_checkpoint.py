@@ -53,6 +53,7 @@ from aw2_lab.match_observation import (
     MatchObservation,
     MatchObservationMetadata,
     MatchObservationTracker,
+    ObservedPowerActivation,
     RevisionCause,
     has_unsettled_map_cursor,
 )
@@ -259,7 +260,10 @@ class MatchCheckpointService:
         return result
 
     async def prepare_boundary_checkpoint(
-        self, observation: MatchObservation, lifecycle: MatchLifecycle
+        self,
+        observation: MatchObservation,
+        lifecycle: MatchLifecycle,
+        power_activations: tuple[ObservedPowerActivation, ...] = (),
     ) -> MutationOutcome:
         """Prepare the durable commit for Start or a completed gameplay transaction."""
         if self.session.tracker.read() != observation:
@@ -286,6 +290,7 @@ class MatchCheckpointService:
             lifecycle=lifecycle,
             checkpoint_id=prepared.checkpoint_id,
             commit_checkpoint=prepared.commit_checkpoint,
+            power_activations=power_activations,
         )
 
     async def capture_recovery_checkpoint(

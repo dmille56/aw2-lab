@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
 from aw2_lab.lifecycle import LifecyclePhase
-from aw2_lab.state_decoder import decode_identity_observations
+from aw2_lab.match_contract import PowerKind
+from aw2_lab.state_decoder import (
+    decode_identity_observations,
+    decode_power_observations,
+)
 from aw2_lab.state_model import (
     GAME_STATE_SCHEMA_VERSION,
     GameState,
+    PlayerState,
     ValueStatus,
 )
 from aw2_lab.state_validation import BattleMemorySnapshot, validate_battle_snapshot
@@ -449,6 +454,108 @@ class TurnIdentitySampler:
         if observations is None:
             return False
         return self.tracker.observe_observations(state.frame, observations)
+
+
+_COMPUTER_CONTROL_TYPE = 2
+_POWER_ACTIVATION_STATES = (1, 2)
+
+
+@dataclass(frozen=True, slots=True)
+class ObservedPowerActivation:
+    """A CO Power activation detected inside an automatic-resolution window.
+
+    The match and committed revision are attached when the window's outcome is
+    published, because the boundary does not exist until the command commits.
+    """
+
+    slot: int
+    co_id: int
+    power: PowerKind
+
+
+@dataclass(slots=True)
+class PowerActivationCollector:
+    """Detect computer-seat CO Power activations from intermediate samples.
+
+    Computer turns and their power presentations resolve inside mGBA while live
+    battle decoding stays gated to player turns, so each sampled frame probes
+    the validated raw player records instead of the published battle data. A
+    computer seat whose record moves from an idle power to an active power is
+    announced once. A slot first seen mid-window only establishes a baseline,
+    so activations that predate the window are never announced. This collector
+    never publishes an observation, advances a revision, or affects identities;
+    announcements stay transient.
+    """
+
+    activations: list[ObservedPowerActivation] = field(default_factory=list)
+    _previous: dict[int, tuple[int, int, int | None]] = field(default_factory=dict)
+
+    def seed(self, players: Iterable[PlayerState]) -> None:
+        """Baseline from committed player records before the resolution window opens.
+
+        Seeding lets the first sample of a window announce an activation that
+        already appears in it, while a power that persists from an earlier
+        window stays a baseline and never re-announces. An unknown committed
+        use counter falls back to the idle-to-active transition alone.
+        """
+        for player in players:
+            counter = (
+                player.power_use_counter.value
+                if player.power_use_counter.status is ValueStatus.AVAILABLE
+                else None
+            )
+            self._previous.setdefault(player.slot, (player.co_id, player.active_power, counter))
+
+    def observe(self, state: GameState, snapshot: BattleMemorySnapshot | None = None) -> None:
+        if snapshot is None:
+            return
+        observations = decode_power_observations(snapshot, state.validation)
+        if observations is None:
+            return
+        current: dict[int, tuple[int, int, int | None]] = {}
+        for observation in observations:
+            current[observation.slot] = (
+                observation.co_id,
+                observation.active_power,
+                observation.use_counter,
+            )
+            if observation.control_type != _COMPUTER_CONTROL_TYPE:
+                continue
+            previous = self._previous.get(observation.slot)
+            if previous is None:
+                continue
+            previous_co, previous_power, previous_counter = previous
+            # A rising use counter announces a repeated activation whose
+            # idle interval was never sampled, matching the client's own
+            # counter-based re-activation rule for committed states.
+            repeated = previous_counter is not None and observation.use_counter > previous_counter
+            if (
+                previous_co == observation.co_id
+                and observation.active_power in _POWER_ACTIVATION_STATES
+                and (previous_power == 0 or repeated)
+            ):
+                self.activations.append(
+                    ObservedPowerActivation(
+                        slot=observation.slot,
+                        co_id=observation.co_id,
+                        power="co_power" if observation.active_power == 1 else "super_power",
+                    )
+                )
+        self._previous = current
+
+
+@dataclass(slots=True)
+class TurnResolutionSampler:
+    """Offer every automatic-resolution sample to the identity ledger and power watch."""
+
+    identity: TurnIdentitySampler
+    powers: PowerActivationCollector
+
+    async def __call__(
+        self, state: GameState, snapshot: BattleMemorySnapshot | None = None
+    ) -> bool:
+        self.powers.observe(state, snapshot)
+        return await self.identity(state, snapshot)
 
 
 def has_unsettled_map_cursor(state: GameState) -> bool:

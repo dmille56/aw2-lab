@@ -13,7 +13,9 @@ from aw2_lab.match_observation import (
     IdentityStatus,
     MatchObservation,
     MatchObservationTracker,
+    PowerActivationCollector,
     TurnIdentitySampler,
+    TurnResolutionSampler,
 )
 from aw2_lab.state_model import ValueStatus
 from aw2_lab.ui_state import MenuFamily, MenuItem
@@ -55,23 +57,34 @@ class EndTurnActionExecutor:
 
         opened = await self.navigator.open_command_menu(settle_first=True)
         selected = await self.navigator.navigate_menu(MenuItem.END, opened_menu=opened)
+        powers = PowerActivationCollector()
         if any(player.control_type == 2 for player in battle.players):
+            # Seed the baseline from the committed records so an activation
+            # already present in the window's first sample is still announced.
+            powers.seed(battle.players)
             # Computer seats resolve their AI turns automatically; animation-heavy
             # CPU turns need the extended resolution budget. Sampling intermediate
             # states and the raw unit table of their shared RAM frame inside
             # blocked combat phases keeps unit identities correct when a destroyed
             # slot is reused by a same-type rebuild inside the uncommitted window.
+            # The same samples also watch the raw player records so a CO Power the
+            # computer activates inside the window can be announced even though
+            # publication never captures intermediate frames.
             final_state = await self.navigator.confirm_end_turn(
                 selected_menu=selected,
                 frame_budget=self.navigator.limits.cpu_resolution_frame_budget,
                 wall_timeout=self.navigator.limits.cpu_wall_timeout,
-                identity_sampler=TurnIdentitySampler(self.tracker),
+                identity_sampler=TurnResolutionSampler(TurnIdentitySampler(self.tracker), powers),
             )
         else:
             final_state = await self.navigator.confirm_end_turn(selected_menu=selected)
         if final_state.lifecycle.phase in _TERMINAL_PHASES:
             committed = self.tracker.commit_terminal_boundary(final_state)
-            return MutationOutcome(observation=committed, lifecycle=MatchLifecycle.FINISHED)
+            return MutationOutcome(
+                observation=committed,
+                lifecycle=MatchLifecycle.FINISHED,
+                power_activations=tuple(powers.activations),
+            )
 
         next_battle = final_state.battle.value
         # Defeated armies may retain player records. Use the observed next army
@@ -100,4 +113,8 @@ class EndTurnActionExecutor:
             raise RuntimeError("Next player's units were not reset at turn start")
 
         committed = self.tracker.commit_boundary(final_state)
-        return MutationOutcome(observation=committed, lifecycle=MatchLifecycle.PLAYABLE)
+        return MutationOutcome(
+            observation=committed,
+            lifecycle=MatchLifecycle.PLAYABLE,
+            power_activations=tuple(powers.activations),
+        )

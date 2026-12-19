@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom/vitest";
 import { GameNotifications } from "../web/GameNotifications";
@@ -131,6 +131,135 @@ it("uses the initial connection as baseline and never notifies snapshot readers 
   };
   rendered.rerender(<GameNotifications view={operator} />);
   expect(screen.queryByText("Your turn")).not.toBeInTheDocument();
+});
+
+it("shows computer-seat power announcements once across rerenders", () => {
+  const initial = view("completed");
+  initial.command = null;
+  const announcement = {
+    event_id: "00000000-0000-4000-8000-0000000000a1",
+    announcement: {
+      contract_version: 1 as const,
+      match_id: fixture.summary.match_id,
+      revision: 2,
+      slot: "slot_2" as const,
+      co_id: 2,
+      power: "super_power" as const,
+    },
+  };
+  const rendered = render(
+    <GameNotifications
+      view={{ ...initial, powerAnnouncements: [announcement] }}
+    />,
+  );
+  expect(screen.getByText("Super Power")).toBeVisible();
+  // The banner and the toast both carry the announcement message.
+  expect(screen.getAllByText("Max · Player 2")).toHaveLength(2);
+  expect(screen.getByText("Super Power activated")).toBeVisible();
+  rendered.rerender(
+    <GameNotifications
+      view={{ ...initial, powerAnnouncements: [announcement] }}
+    />,
+  );
+  expect(screen.getAllByText("Super Power")).toHaveLength(1);
+});
+
+it("displays queued power announcements in sequence", () => {
+  vi.useFakeTimers();
+  try {
+    const initial = view("completed");
+    initial.command = null;
+    const announcement = (
+      eventId: string,
+      power: "co_power" | "super_power",
+    ) => ({
+      event_id: eventId,
+      announcement: {
+        contract_version: 1 as const,
+        match_id: fixture.summary.match_id,
+        revision: 2,
+        slot: "slot_2" as const,
+        co_id: 2,
+        power,
+      },
+    });
+    const rendered = render(
+      <GameNotifications
+        view={{
+          ...initial,
+          powerAnnouncements: [
+            announcement("00000000-0000-4000-8000-0000000000a3", "super_power"),
+            announcement("00000000-0000-4000-8000-0000000000a4", "co_power"),
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByText("Super Power")).toBeVisible();
+    expect(screen.queryByText("CO Power")).not.toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(6000);
+    });
+    // The queued banner takes over with its own full display window.
+    expect(screen.getByText("CO Power")).toBeVisible();
+    expect(screen.queryByText("Super Power")).not.toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(6000);
+    });
+    expect(screen.queryByText("CO Power")).not.toBeInTheDocument();
+    rendered.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("leaves computer-seat activations to the live announcements", () => {
+  const initial = view("completed");
+  initial.command = null;
+  initial.snapshot!.summary.configuration.players[1].control = "computer";
+  const rendered = render(<GameNotifications view={initial} />);
+  // The persisted computer power in the next committed snapshot must not
+  // double-announce the live power.updated announcement for the same turn.
+  const next = structuredClone(initial.snapshot!);
+  next.summary.revision = next.observation!.revision = 2;
+  next.observation!.game_state.battle.value!.players[1].active_power = 2;
+  rendered.rerender(
+    <GameNotifications view={{ ...initial, snapshot: next }} />,
+  );
+  expect(screen.queryByText("Super Power")).not.toBeInTheDocument();
+});
+
+it("keeps a pending power banner visible when the match finishes", () => {
+  const initial = view("completed");
+  initial.command = null;
+  const announcement = {
+    event_id: "00000000-0000-4000-8000-0000000000a2",
+    announcement: {
+      contract_version: 1 as const,
+      match_id: fixture.summary.match_id,
+      revision: 2,
+      slot: "slot_2" as const,
+      co_id: 2,
+      power: "super_power" as const,
+    },
+  };
+  const rendered = render(
+    <GameNotifications
+      view={{ ...initial, powerAnnouncements: [announcement] }}
+    />,
+  );
+  expect(screen.getByText("Super Power")).toBeVisible();
+  const finished = structuredClone(initial.snapshot!);
+  finished.summary.lifecycle = "finished";
+  rendered.rerender(
+    <GameNotifications
+      view={{
+        ...initial,
+        snapshot: finished,
+        powerAnnouncements: [announcement],
+      }}
+    />,
+  );
+  expect(screen.getByText("Super Power")).toBeVisible();
 });
 
 it.each([false, true])(

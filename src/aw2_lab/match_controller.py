@@ -50,12 +50,14 @@ from aw2_lab.match_contract import (
     MatchSummary,
     PlayerSlot,
     PlayerSlotState,
+    PowerActivation,
     SlotStatus,
 )
 from aw2_lab.match_events import EventSubscription, MatchEventPublisher
 from aw2_lab.match_observation import (
     ActionReadiness,
     MatchObservation,
+    ObservedPowerActivation,
     has_unsettled_map_cursor,
 )
 
@@ -107,6 +109,8 @@ class MutationOutcome:
     error: ErrorBody | None = None
     checkpoint_id: UUID | None = None
     commit_checkpoint: Callable[[CommandResult], Awaitable[None]] | None = None
+    # Computer-seat power activations detected inside this mutation's window.
+    power_activations: tuple[ObservedPowerActivation, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1410,6 +1414,17 @@ class MatchController:
                 match.screenshot = screenshot
             match.summary = next_summary
             self._publish_state(match)
+            if outcome.status is CommandStatus.COMPLETED:
+                for activation in outcome.power_activations:
+                    self.events.power_activated(
+                        PowerActivation(
+                            match_id=match.summary.match_id,
+                            revision=current_revision,
+                            slot=PlayerSlot(f"slot_{activation.slot}"),
+                            co_id=activation.co_id,
+                            power=activation.power,
+                        )
+                    )
             self._publish_command(record)
             if lifecycle is MatchLifecycle.CLOSED:
                 self.events.finish_match(match.summary.match_id)

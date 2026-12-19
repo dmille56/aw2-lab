@@ -8389,6 +8389,38 @@ export interface components {
             team_id: number;
         };
         /**
+         * PowerActivation
+         * @description A CO Power activation observed inside an automatic computer-seat window.
+         *
+         *     Computer turns resolve inside mGBA between committed boundaries, so their
+         *     activations never appear in a published state diff. The server detects them
+         *     from the intermediate resolution samples and announces them with a
+         *     ``power.updated`` event instead.
+         */
+        PowerActivation: {
+            /** Co Id */
+            co_id: number;
+            /**
+             * Contract Version
+             * @default 1
+             * @constant
+             */
+            contract_version: 1;
+            /**
+             * Match Id
+             * Format: uuid
+             */
+            match_id: string;
+            /**
+             * Power
+             * @enum {string}
+             */
+            power: "co_power" | "super_power";
+            /** Revision */
+            revision: number;
+            slot: components["schemas"]["PlayerSlot"];
+        };
+        /**
          * ProductionFacilityCapabilities
          * @description Production choices available at one observed facility terrain type.
          */

@@ -218,7 +218,9 @@ class PlayableRuntime:
             MatchLifecycle.FINISHED,
         }:
             raise RuntimeError("Gameplay executor did not produce a settled boundary")
-        return await service.prepare_boundary_checkpoint(outcome.observation, outcome.lifecycle)
+        return await service.prepare_boundary_checkpoint(
+            outcome.observation, outcome.lifecycle, outcome.power_activations
+        )
 
     async def capture_recovery(
         self, match_id: UUID, command_id: UUID, expected_revision: int | None

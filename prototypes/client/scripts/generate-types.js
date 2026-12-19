@@ -44,6 +44,15 @@ const capabilities = ajv.compile({
 outputs["validate-capabilities.js"] = standaloneCode(ajv, capabilities);
 outputs["validate-capabilities.d.ts"] =
   "export default function validate(value: unknown): boolean;\n";
+// Power announcements are transient; the boundary validator keeps malformed
+// live events from reaching the notification banner.
+const powerActivation = ajv.compile({
+  ...schema,
+  $ref: "#/components/schemas/PowerActivation",
+});
+outputs["validate-power-activation.js"] = standaloneCode(ajv, powerActivation);
+outputs["validate-power-activation.d.ts"] =
+  "export default function validate(value: unknown): boolean;\n";
 for (const name of ["CommandReceipt", "CommandResult"]) {
   const validator = ajv.compile({
     ...schema,

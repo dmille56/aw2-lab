@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { coName, humanSlot } from "./presentation";
+import { coName, computerSlots, humanSlot } from "./presentation";
 import type { ViewState } from "./session";
 import type { BattleState } from "./state";
 import { actionLabel } from "./action_labels";
@@ -15,6 +15,9 @@ type PowerNotice = Notice & {
   power: NonNullable<ReturnType<typeof activePowerName>>;
 };
 
+// Keep in sync with the power-overlay animation duration in GameNotifications.css.
+const POWER_BANNER_DURATION_MS = 6000;
+
 export function GameNotifications({
   view,
   onRefresh,
@@ -24,12 +27,15 @@ export function GameNotifications({
 }) {
   const [notices, setNotices] = useState<Notice[]>([]);
   const [powerBanner, setPowerBanner] = useState<PowerNotice[]>([]);
+  const enqueueBanners = (banners: PowerNotice[]) =>
+    setPowerBanner((previous) => [...previous, ...banners]);
   const powerBaseline = useRef<{
     matchId: string;
     revision: number;
     players: BattleState["players"];
   } | null>(null);
   const seen = useRef(new Set<string>());
+  const announced = useRef(new Set<string>());
   const match = useRef(view.snapshot?.summary.match_id);
   const turns = useRef(new Map<string, Set<string>>());
   const turnIdentity = useRef<string | null>(null);
@@ -100,6 +106,7 @@ export function GameNotifications({
     if (match.current !== matchId) {
       match.current = matchId;
       seen.current.clear();
+      announced.current.clear();
       setNotices([]);
     }
     const command = view.command;
@@ -152,16 +159,18 @@ export function GameNotifications({
 
   const snapshot = view.snapshot;
   useEffect(() => {
-    if (
-      !view.connected ||
-      !view.ready ||
-      snapshot?.summary.lifecycle !== "playable"
-    ) {
+    if (!view.connected || !view.ready) {
       powerBaseline.current = null;
       setPowerBanner([]);
       setNotices((previous) =>
         previous.filter((item) => item.kind !== "power"),
       );
+      return;
+    }
+    if (snapshot?.summary.lifecycle !== "playable") {
+      // A finished match can still deliver its final power announcement; keep
+      // the visible banners and let the display timeout clear them.
+      powerBaseline.current = null;
       return;
     }
     const observation = snapshot.observation;
@@ -190,8 +199,13 @@ export function GameNotifications({
     )
       return;
 
-    const activations = battle.value.players.flatMap(
-      (player): PowerNotice[] => {
+    // Computer-seat activations arrive through live power.updated
+    // announcements; a persisted active power in a committed snapshot would
+    // otherwise announce the same activation twice.
+    const computers = computerSlots(snapshot);
+    const activations = battle.value.players
+      .filter((player) => !computers.has(player.slot))
+      .flatMap((player): PowerNotice[] => {
         const power = activePowerName(player.active_power);
         const before = previous.players.find(
           (entry) => entry.slot === player.slot,
@@ -216,38 +230,65 @@ export function GameNotifications({
             power,
           },
         ];
-      },
-    );
+      });
     if (!activations.length) return;
-    setPowerBanner(activations);
+    enqueueBanners(activations);
     setNotices((items) => [...items, ...activations].slice(-4));
   }, [snapshot, view.connected, view.ready]);
 
+  // Computer seats resolve inside the server's uncommitted window, so their
+  // activations arrive as live power.updated announcements rather than diffs.
   useEffect(() => {
-    if (!powerBanner.length) return;
-    // Keep in sync with the power-overlay animation duration in GameNotifications.css.
-    const timeout = window.setTimeout(() => setPowerBanner([]), 6000);
+    const fresh = view.powerAnnouncements.filter(
+      (notice) => !announced.current.has(notice.event_id),
+    );
+    if (!fresh.length) return;
+    for (const notice of fresh) announced.current.add(notice.event_id);
+    const banners = fresh.map((notice): PowerNotice => {
+      const { announcement } = notice;
+      const power =
+        announcement.power === "super_power" ? "Super Power" : "CO Power";
+      return {
+        id: `power:${notice.event_id}`,
+        kind: "power",
+        title: `${power} activated`,
+        message: `${coName(announcement.co_id)} · Player ${announcement.slot.replace(/^slot_/, "")}`,
+        power,
+      };
+    });
+    enqueueBanners(banners);
+    setNotices((items) => [...items, ...banners].slice(-4));
+  }, [view.powerAnnouncements]);
+
+  // Keyed on the front banner so its display window starts when it becomes
+  // visible; enqueuing later announcements neither restarts nor shortens it.
+  const activeBanner = powerBanner[0];
+  useEffect(() => {
+    if (!activeBanner) return;
+    const timeout = window.setTimeout(
+      () => setPowerBanner((previous) => previous.slice(1)),
+      POWER_BANNER_DURATION_MS,
+    );
     return () => window.clearTimeout(timeout);
-  }, [powerBanner]);
+  }, [activeBanner]);
 
   return (
     <>
       {powerBanner.length > 0 && (
+        // Each display mounts fresh under its own key, so every announcement
+        // runs the full overlay animation starting from its own enqueue time.
         <div
           className="power-activation-overlay"
           aria-hidden="true"
           key={powerBanner[0].id}
         >
-          {powerBanner.map((notice) => (
-            <div
-              className="power-activation-banner"
-              data-super={notice.power === "Super Power"}
-              key={notice.id}
-            >
-              <span>{notice.message}</span>
-              <strong>{notice.power}</strong>
-            </div>
-          ))}
+          <div
+            className="power-activation-banner"
+            data-super={powerBanner[0].power === "Super Power"}
+          >
+            <span>{powerBanner[0].message}</span>
+            <strong>{powerBanner[0].power}</strong>
+          </div>
         </div>
       )}
       {notices.length > 0 && (

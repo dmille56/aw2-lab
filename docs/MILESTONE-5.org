@@ -433,6 +433,30 @@ after the accepted scope was complete and is recorded in the
     computer entrant resolved inside mGBA and its verified win was recorded.
     Verified against the local ROM with the pinned mGBA build.
 
+*** State "Announce CO Power activations from computer-seat turns"
+    Computer seats resolve their turns inside mGBA between committed
+    boundaries, and publication never captures intermediate frames, so a CO
+    Power or Super Power the computer activates never appears in a published
+    state: the client's activation banner is a committed-state diff and the
+    power wears off before the next external boundary. Human and model-driven
+    activations announce correctly through the command path. Detect power
+    activations from the intermediate states already sampled during automatic
+    resolution windows and publish a dedicated activation event so the client
+    shows the existing banner and toast for computer seats as well, without
+    publishing intermediate observations or advancing revisions. Update
+    =docs/HTTP-EVENTS.md= and the generated client schemas. Verify in live
+    headless mGBA with a computer seat and confirm the announcement on the
+    client. Implemented with =TurnResolutionSampler=, =PowerActivationCollector=,
+    and the live-only =power.updated= event; server and client changes are
+    covered by ROM-independent tests. The live mGBA verification remains open.
+    - [X] Sample computer-turn states for power activations during automatic
+      resolution windows.
+    - [X] Publish a typed power activation event and document it in
+      =docs/HTTP-EVENTS.md=.
+    - [X] Show the existing client banner and toast for computer-seat power
+      activations, and regenerate the client schemas.
+    - [ ] Verify against live headless mGBA and the client.
+
 * Match viewing follow-up
 
 ** DONE Show the configured AI thinking level in match views

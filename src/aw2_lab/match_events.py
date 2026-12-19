@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 from pydantic import Field
 
 from aw2_lab.api_contract import ApiLimits, StateResponse
-from aw2_lab.match_contract import CommandResult, ContractModel
+from aw2_lab.match_contract import CommandResult, ContractModel, PowerActivation
 
 
 class SnapshotEvent(ContractModel):
@@ -37,8 +37,18 @@ class CommandUpdatedEvent(ContractModel):
     payload: CommandResult
 
 
+class PowerUpdatedEvent(ContractModel):
+    """A transient CO Power announcement; delivery is live-only and never replayed."""
+
+    event: Literal["power.updated"] = "power.updated"
+    match_id: UUID
+    event_id: str
+    payload: PowerActivation
+
+
 MatchEvent = Annotated[
-    SnapshotEvent | MatchUpdatedEvent | CommandUpdatedEvent, Field(discriminator="event")
+    SnapshotEvent | MatchUpdatedEvent | CommandUpdatedEvent | PowerUpdatedEvent,
+    Field(discriminator="event"),
 ]
 
 
@@ -151,6 +161,20 @@ class MatchEventPublisher:
         self._publish(
             CommandUpdatedEvent(match_id=result.match_id, event_id=self._id(), payload=result)
         )
+
+    def power_activated(self, activation: PowerActivation) -> None:
+        """Deliver a power announcement to live subscribers only.
+
+        Announcements are transient: they must not enter replay history, move
+        the channel cursor, or reach reconnecting subscribers, so reconnects and
+        resyncs never replay a stale activation banner.
+        """
+        channel = self._channel(activation.match_id)
+        message = EventMessage.encode(
+            PowerUpdatedEvent(match_id=activation.match_id, event_id=self._id(), payload=activation)
+        )
+        for subscriber in tuple(channel.subscribers):
+            subscriber.push(message)
 
     def _publish(self, event: MatchUpdatedEvent | CommandUpdatedEvent) -> None:
         channel = self._channel(event.match_id)

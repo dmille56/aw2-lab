@@ -26,9 +26,15 @@ from aw2_lab.match_contract import (
     EndTurnAction,
     MatchLifecycle,
     PlayerSlot,
+    PowerActivation,
     SurrenderAction,
 )
-from aw2_lab.match_events import CommandUpdatedEvent, MatchUpdatedEvent, SnapshotEvent
+from aw2_lab.match_events import (
+    CommandUpdatedEvent,
+    MatchUpdatedEvent,
+    PowerUpdatedEvent,
+    SnapshotEvent,
+)
 from aw2_lab.sdk import AsyncAW2Client
 from aw2_lab.state_model import VersusOutcome, VersusPlayerResult
 
@@ -909,6 +915,20 @@ async def test_heartbeat_keeps_updating_without_committed_actions(tmp_path, monk
         assert last_action is not None
         rolled_back = command.model_copy(update={"status": CommandStatus.ROLLED_BACK})
         observe(CommandUpdatedEvent(match_id=match_id, event_id="2", payload=rolled_back))
+        # A transient computer-seat power announcement changes no progress.
+        observe(
+            PowerUpdatedEvent(
+                match_id=match_id,
+                event_id="3",
+                payload=PowerActivation(
+                    match_id=match_id,
+                    revision=6,
+                    slot=PlayerSlot.SLOT_2,
+                    co_id=1,
+                    power="co_power",
+                ),
+            )
+        )
         assert game.attempts[-1].last_action_at == last_action
         ready_to_stall.set()
         await stop.wait()

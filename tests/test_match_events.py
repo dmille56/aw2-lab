@@ -12,9 +12,10 @@ from test_state_validation import memory as memory  # noqa: PLC0414
 from aw2_lab.api_contract import StateResponse, summary_from_controller
 from aw2_lab.authorization import AuthorizationError
 from aw2_lab.command_journal import JournalEvent
-from aw2_lab.match_contract import CommandStatus, MatchLifecycle, PlayerSlot
+from aw2_lab.match_contract import CommandStatus, MatchLifecycle, PlayerSlot, PowerActivation
 from aw2_lab.match_controller import MatchControllerError
 from aw2_lab.match_events import MatchEventPublisher
+from aw2_lab.match_observation import ObservedPowerActivation
 
 
 def state():
@@ -232,5 +233,79 @@ async def test_committed_state_is_not_sent_before_terminal_journal_write(
         assert terminal.event == "command.updated" and terminal.payload.status is status
     finally:
         release.set()
+        subscription.close()
+        await service.controller.stop()
+
+
+@run_async_test
+async def test_power_announcements_are_live_only_and_never_replayed():
+    publisher = MatchEventPublisher()
+    current = state()
+    subscriber = publisher.subscribe(current)
+    assert (await subscriber.next()).event.event == "snapshot"
+    activation = PowerActivation(
+        match_id=current.summary.match_id,
+        revision=2,
+        slot=PlayerSlot.SLOT_2,
+        co_id=3,
+        power="super_power",
+    )
+    publisher.power_activated(activation)
+    announcement = await subscriber.next()
+    assert announcement.event.event == "power.updated"
+    assert announcement.event.payload == activation
+    # The announcement does not enter replay history or move the channel cursor.
+    publisher.state_changed(changed(current, 1))
+    updated = await subscriber.next()
+    assert updated.event.event == "match.updated"
+    reconnect = publisher.subscribe(changed(current, 1), cursor=updated.event.event_id)
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.01):
+            await reconnect.next()
+    fresh = publisher.subscribe(current)
+    assert (await fresh.next()).event.event == "snapshot"
+    subscriber.close()
+    reconnect.close()
+    fresh.close()
+
+
+@run_async_test
+async def test_completed_mutation_publishes_computer_power_announcements(memory, tmp_path):
+    from dataclasses import replace
+
+    class AnnouncingExecutor(IncrementingExecutor):
+        async def execute(self, request, observation):
+            outcome = await super().execute(request, observation)
+            return replace(
+                outcome,
+                power_activations=(ObservedPowerActivation(slot=2, co_id=2, power="super_power"),),
+            )
+
+    service, match_id, operator, player, _, _ = await prepare(
+        memory, tmp_path, factory=AnnouncingExecutor
+    )
+    subscription = await service.subscribe_events(player, match_id)
+    await subscription.next()
+    try:
+        receipt = await service.submit(player, match_id, command(1))
+        await service.wait_for_command(operator, match_id, receipt.command_id, timeout=1)
+        events = [(await subscription.next()).event for _ in range(6)]
+        assert [event.event for event in events] == [
+            "command.updated",
+            "command.updated",
+            "match.updated",
+            "match.updated",
+            "power.updated",
+            "command.updated",
+        ]
+        assert events[4].payload == PowerActivation(
+            match_id=match_id,
+            revision=2,
+            slot=PlayerSlot.SLOT_2,
+            co_id=2,
+            power="super_power",
+        )
+        assert events[5].payload.status is CommandStatus.COMPLETED
+    finally:
         subscription.close()
         await service.controller.stop()

@@ -10101,6 +10101,55 @@
         "title": "PlayerState",
         "type": "object"
       },
+      "PowerActivation": {
+        "additionalProperties": false,
+        "description": "A CO Power activation observed inside an automatic computer-seat window.\n\nComputer turns resolve inside mGBA between committed boundaries, so their\nactivations never appear in a published state diff. The server detects them\nfrom the intermediate resolution samples and announces them with a\n``power.updated`` event instead.",
+        "properties": {
+          "co_id": {
+            "maximum": 18,
+            "minimum": 0,
+            "title": "Co Id",
+            "type": "integer"
+          },
+          "contract_version": {
+            "const": 1,
+            "default": 1,
+            "title": "Contract Version",
+            "type": "integer"
+          },
+          "match_id": {
+            "format": "uuid",
+            "title": "Match Id",
+            "type": "string"
+          },
+          "power": {
+            "enum": [
+              "co_power",
+              "super_power"
+            ],
+            "title": "Power",
+            "type": "string"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "slot": {
+            "$ref": "#/components/schemas/PlayerSlot"
+          }
+        },
+        "required": [
+          "match_id",
+          "revision",
+          "slot",
+          "co_id",
+          "power"
+        ],
+        "title": "PowerActivation",
+        "type": "object"
+      },
       "ProductionFacilityCapabilities": {
         "additionalProperties": false,
         "description": "Production choices available at one observed facility terrain type.",

@@ -25,7 +25,9 @@ from aw2_lab.match_contract import (
 from aw2_lab.match_observation import (
     IdentityStatus,
     MatchObservationTracker,
+    ObservedPowerActivation,
     TurnIdentitySampler,
+    TurnResolutionSampler,
 )
 from aw2_lab.state_decoder import decode_snapshot
 from aw2_lab.state_model import ObservedValue, ValueStatus
@@ -179,9 +181,11 @@ def test_end_turn_cpu_window_rotates_same_type_slot_reuse(memory, sample_interme
             self, *, selected_menu, frame_budget=None, wall_timeout=None, identity_sampler=None
         ):
             # The executor wires a sampler that folds validated snapshots into the
-            # tracker and probes the raw unit table for blocked combat phases.
-            assert isinstance(identity_sampler, TurnIdentitySampler)
-            assert identity_sampler.tracker is tracker
+            # tracker, probes the raw unit table for blocked combat phases, and
+            # watches the raw player records for computer-seat power activations.
+            assert isinstance(identity_sampler, TurnResolutionSampler)
+            assert isinstance(identity_sampler.identity, TurnIdentitySampler)
+            assert identity_sampler.identity.tracker is tracker
             if sample_intermediates:
                 destroyed = replace(
                     battle, units=tuple(unit for unit in battle.units if unit is not target)
@@ -217,6 +221,63 @@ def test_end_turn_cpu_window_rotates_same_type_slot_reuse(memory, sample_interme
         assert replacement_id != original_id
     else:
         assert replacement_id == original_id
+
+
+def test_end_turn_window_announces_computer_power_activation(memory) -> None:
+    # A computer seat activates its Super Power inside the uncommitted window.
+    # Publication never captures intermediate frames, so the sampled raw player
+    # records are the only place the activation is observable.
+    tracker = MatchObservationTracker(uuid4())
+    layout, ewram, iwram = memory
+    initial = tracker.commit_boundary(decode_snapshot(snapshot((layout, ewram, iwram))))
+    battle = initial.game_state.battle.value
+    assert battle is not None
+    # The fixture's slot 2 is a computer seat with CO identity 2.
+    computer_base = 0x23284 + 2 * 60
+    activated = bytearray(ewram)
+    activated[computer_base + 0x1E] = 2
+    next_slot = 2 if battle.active_player_slot == 1 else 1
+    next_day = battle.day + (1 if battle.active_player_slot == 2 else 0)
+    next_battle = replace(
+        battle,
+        active_player_slot=next_slot,
+        day=next_day,
+        units=tuple(replace(unit, used_this_turn=False) for unit in battle.units),
+    )
+    final_state = _map_boundary(initial.game_state, initial.game_state.frame + 1, next_battle)
+
+    class FakeNavigator:
+        limits = NavigationLimits()
+        bridge = None
+
+        async def open_command_menu(self, *, settle_first):
+            return initial.game_state
+
+        async def navigate_menu(self, item, *, opened_menu):
+            return initial.game_state
+
+        async def confirm_end_turn(
+            self, *, selected_menu, frame_budget=None, wall_timeout=None, identity_sampler=None
+        ):
+            assert isinstance(identity_sampler, TurnResolutionSampler)
+            # The first sample baselines the idle computer seat; the second
+            # observes the Super Power activation.
+            assert await identity_sampler(initial.game_state, snapshot((layout, ewram, iwram)))
+            assert await identity_sampler(
+                decode_snapshot(snapshot((layout, activated, iwram))),
+                snapshot((layout, activated, iwram)),
+            )
+            return final_state
+
+    outcome = asyncio.run(
+        EndTurnActionExecutor(cast(ActionNavigator, FakeNavigator()), tracker).execute(
+            _request(tracker.match_id, EndTurnAction()), initial
+        )
+    )
+    assert outcome.lifecycle is MatchLifecycle.PLAYABLE
+    assert outcome.power_activations == (
+        ObservedPowerActivation(slot=2, co_id=2, power="super_power"),
+    )
 
 
 def test_end_turn_accepts_same_player_next_day_boundary(memory) -> None:
@@ -265,6 +326,73 @@ def test_end_turn_accepts_same_player_next_day_boundary(memory) -> None:
     assert (result.active_player_slot, result.day) == (
         battle.active_player_slot,
         battle.day + 1,
+    )
+
+
+def test_surrender_window_announces_computer_power_activation(memory) -> None:
+    # After a human yield, computer seats can keep resolving automatic turns;
+    # their power activations must be announced from the sampled window.
+    tracker = MatchObservationTracker(uuid4())
+    layout, ewram, iwram = memory
+    initial = tracker.commit_boundary(decode_snapshot(snapshot((layout, ewram, iwram))))
+    result_phase = replace(
+        initial.game_state.validation.lifecycle,
+        phase=LifecyclePhase.DEFEAT_PRESENTATION,
+    )
+    result_state = replace(
+        initial.game_state,
+        frame=initial.game_state.frame + 1,
+        validation=replace(
+            initial.game_state.validation,
+            frame=initial.game_state.frame + 1,
+            lifecycle=result_phase,
+        ),
+        ui=replace(
+            initial.game_state.ui,
+            frame=initial.game_state.frame + 1,
+            map_cursor=replace(
+                initial.game_state.ui.map_cursor, frame=initial.game_state.frame + 1
+            ),
+            menu=MenuObservation(initial.game_state.frame + 1, MenuFamily.UNRESOLVED),
+        ),
+        battle=ObservedValue(ValueStatus.UNAVAILABLE, None, ("Terminal result phase",)),
+    )
+    computer_base = 0x23284 + 2 * 60
+    activated = bytearray(ewram)
+    activated[computer_base + 0x1E] = 2
+
+    class FakeNavigator:
+        limits = NavigationLimits()
+        bridge = None
+
+        async def open_command_menu(self):
+            return None
+
+        async def navigate_menu(self, item):
+            return None
+
+        async def open_yield_confirmation(self):
+            return None
+
+        async def confirm_yield(
+            self, *, frame_budget=None, wall_timeout=None, identity_sampler=None
+        ):
+            assert isinstance(identity_sampler, TurnResolutionSampler)
+            assert await identity_sampler(initial.game_state, snapshot((layout, ewram, iwram)))
+            assert await identity_sampler(
+                decode_snapshot(snapshot((layout, activated, iwram))),
+                snapshot((layout, activated, iwram)),
+            )
+            return result_state
+
+    outcome = asyncio.run(
+        SurrenderActionExecutor(cast(ActionNavigator, FakeNavigator()), tracker).execute(
+            _request(tracker.match_id, SurrenderAction()), initial
+        )
+    )
+    assert outcome.lifecycle is MatchLifecycle.FINISHED
+    assert outcome.power_activations == (
+        ObservedPowerActivation(slot=2, co_id=2, power="super_power"),
     )
 
 
