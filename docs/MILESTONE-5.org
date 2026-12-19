@@ -457,9 +457,9 @@ after the accepted scope was complete and is recorded in the
       activations, and regenerate the client schemas.
     - [ ] Verify against live headless mGBA and the client.
 
-** TODO Play the CO Power or Super Power animation when the local player activates it
-    When the confirmed activation belongs to the local player on their own
-    turn, the client plays the appropriate CO animation instead of only the
+** TODO Play the CO Power or Super Power animation for every player
+    When a confirmed activation belongs to any player,
+    the client plays the appropriate CO animation instead of only the
     generic activation banner: a CO-specific cut-in using that CO's art from
     the local sprite pack, visually distinct for Super Power, identifying the
     CO and the power tier. Keep the existing banner/toast as the
@@ -473,15 +473,15 @@ after the accepted scope was complete and is recorded in the
     component/browser tests for asset-present and fallback behavior; verify in
     live playtesting.
 
-    Implemented: when a committed snapshot diff confirms a local-player
-    activation on the local seat's own turn, the client plays a diagonal CO
+    Implemented: when a committed snapshot diff or live computer-seat event
+    confirms an activation, the client plays a diagonal CO
     cut-in built from that CO's existing 48x48 portrait in the local sprite
     pack, with the CO name and power tier and a distinct Super Power flare;
     no new artwork was added. The generic banner/toast remain the fallback for
     a missing pack or portrait, reduced motion, or a disabled board-animation
     setting, and the committed-diff baseline keeps the no-replay-on-refresh/
-    reconnect behavior. Computer seats keep the live =power.updated=
-    announcements and the generic banner. The cut-in anchors above the bottom
+    reconnect behavior. Computer seats use the live =power.updated=
+    announcements to trigger the same cut-in. The cut-in anchors above the bottom
     toast stack and scales its portrait with the viewport so it stays inside
     the overlay at narrow sizes and enlarged UI scales; component and browser
     tests cover asset-present, Super Power, other-seat, missing-artwork,

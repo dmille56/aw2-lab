@@ -14,8 +14,7 @@ export type Notice = {
 };
 type PowerNotice = Notice & {
   power: NonNullable<ReturnType<typeof activePowerName>>;
-  /** Local-player activations may upgrade to a CO cut-in when artwork exists. */
-  cutIn?: { coId: number };
+  coId: number;
 };
 
 function usePrefersReducedMotion(): boolean {
@@ -231,7 +230,6 @@ export function GameNotifications({
     // announcements; a persisted active power in a committed snapshot would
     // otherwise announce the same activation twice.
     const computers = computerSlots(snapshot);
-    const activeSlot = battle.value.active_player_slot;
     const activations = battle.value.players
       .filter((player) => !computers.has(player.slot))
       .flatMap((player): PowerNotice[] => {
@@ -250,9 +248,6 @@ export function GameNotifications({
           priorCount.value !== null &&
           count.value > priorCount.value;
         if (before.active_power !== 0 && !usedAgain) return [];
-        // Only the local player's own-turn activation upgrades to a cut-in;
-        // other human seats keep the generic banner.
-        const local = player.slot === playerSlot && activeSlot === player.slot;
         return [
           {
             id: `power:${matchId}:${revision}:${player.slot}`,
@@ -260,14 +255,14 @@ export function GameNotifications({
             title: `${power} activated`,
             message: `${coName(player.co_id)} · Player ${player.slot}`,
             power,
-            ...(local ? { cutIn: { coId: player.co_id } } : {}),
+            coId: player.co_id,
           },
         ];
       });
     if (!activations.length) return;
     enqueueBanners(activations);
     setNotices((items) => [...items, ...activations].slice(-4));
-  }, [snapshot, view.connected, view.ready, playerSlot]);
+  }, [snapshot, view.connected, view.ready]);
 
   // Computer seats resolve inside the server's uncommitted window, so their
   // activations arrive as live power.updated announcements rather than diffs.
@@ -287,6 +282,7 @@ export function GameNotifications({
         title: `${power} activated`,
         message: `${coName(announcement.co_id)} · Player ${announcement.slot.replace(/^slot_/, "")}`,
         power,
+        coId: announcement.co_id,
       };
     });
     enqueueBanners(banners);
@@ -299,9 +295,8 @@ export function GameNotifications({
   // The cut-in replaces the generic banner only when its artwork is available
   // and motion is welcome; otherwise the banner stays the presentation.
   const cutInRegion =
-    activeBanner?.cutIn && pack?.portraits?.[String(activeBanner.cutIn.coId)];
-  const showCutIn =
-    !!activeBanner?.cutIn && !!cutInRegion && animateBoard && !reducedMotion;
+    activeBanner && pack?.portraits?.[String(activeBanner.coId)];
+  const showCutIn = !!cutInRegion && animateBoard && !reducedMotion;
   useEffect(() => {
     if (!activeBanner) return;
     const timeout = window.setTimeout(
@@ -325,7 +320,7 @@ export function GameNotifications({
             <div
               className="power-cutin"
               data-super={powerBanner[0].power === "Super Power"}
-              data-co={powerBanner[0].cutIn?.coId}
+              data-co={powerBanner[0].coId}
             >
               <span
                 className="power-cutin-portrait"

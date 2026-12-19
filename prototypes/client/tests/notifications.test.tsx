@@ -200,7 +200,7 @@ const stubMotion = (reduce: boolean) => {
     })),
   );
 };
-/** A committed local-player activation at revision 2 for player `slot`. */
+/** A committed activation at revision 2 for player `slot`. */
 function activationView(slot: 0 | 1, power: 1 | 2): ViewState {
   const initial = view("completed");
   initial.command = null;
@@ -292,7 +292,7 @@ it("marks the local-player cut-in as Super Power", async () => {
   );
 });
 
-it("keeps the generic banner when another human seat activates", async () => {
+it("plays a CO cut-in when another human seat activates", async () => {
   stubSpritePack();
   stubMotion(false);
   const initial = view("completed");
@@ -306,10 +306,18 @@ it("keeps the generic banner when another human seat activates", async () => {
   const rendered = render(<GameNotifications view={initial} />);
   await waitFor(() => expect(decodedImages).toBeGreaterThan(0));
   rendered.rerender(<GameNotifications view={activationView(1, 2)} />);
-  expect(document.querySelector(".power-activation-banner")).toHaveTextContent(
+  expect(document.querySelector(".power-cutin")).toHaveTextContent(
     "Max · Player 2",
   );
-  expect(document.querySelector(".power-cutin")).toBeNull();
+  expect(document.querySelector(".power-cutin")).toHaveAttribute(
+    "data-co",
+    "2",
+  );
+  expect(document.querySelector(".power-cutin")).toHaveAttribute(
+    "data-super",
+    "true",
+  );
+  expect(document.querySelector(".power-activation-banner")).toBeNull();
 });
 
 it.each([
@@ -385,7 +393,9 @@ it("falls back to the generic banner when board animation is off", async () => {
   expect(document.querySelector(".power-cutin")).toBeNull();
 });
 
-it("shows computer-seat power announcements once across rerenders", () => {
+it("plays computer-seat power cut-ins once across rerenders", async () => {
+  stubSpritePack();
+  stubMotion(false);
   const initial = view("completed");
   initial.command = null;
   const announcement = {
@@ -404,6 +414,17 @@ it("shows computer-seat power announcements once across rerenders", () => {
       view={{ ...initial, powerAnnouncements: [announcement] }}
     />,
   );
+  await waitFor(() =>
+    expect(document.querySelector(".power-cutin")).toHaveAttribute(
+      "data-co",
+      "2",
+    ),
+  );
+  expect(document.querySelector(".power-cutin")).toHaveAttribute(
+    "data-super",
+    "true",
+  );
+  expect(document.querySelector(".power-activation-banner")).toBeNull();
   expect(screen.getByText("Super Power")).toBeVisible();
   // The banner and the toast both carry the announcement message.
   expect(screen.getAllByText("Max · Player 2")).toHaveLength(2);
