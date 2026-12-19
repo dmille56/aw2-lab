@@ -89,6 +89,13 @@ export const playerName = (snapshot: StateResponse, slot: number) =>
   snapshot.summary.slots
     .find((player) => player.slot === `slot_${slot}`)
     ?.display_name?.trim() || "Unknown player";
+export function computerSlots(snapshot: StateResponse): Set<number> {
+  return new Set(
+    snapshot.summary.configuration.players
+      .filter((player) => player.control === "computer")
+      .map((player) => Number(player.slot.slice(5))),
+  );
+}
 export const humanSlot = (identity: MatchIdentity | null) =>
   identity?.role === "player" && identity.player_slot
     ? Number(identity.player_slot.slice(5))

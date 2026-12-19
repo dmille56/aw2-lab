@@ -132,7 +132,10 @@ def load_play_run(root: Path) -> SavedPlayRun:
         raise ResumeError("The recorded match is closed or missing from the authorization ledger.")
     credentials = {}
     last_number = 0
+    # Native computer seats never join, so they have no private credential file.
     for slot in manifest.match.configuration.player_slots:
+        if slot in manifest.match.configuration.computer_slots:
+            continue
         try:
             token = load_operator_secret(root / f"{slot.value}.token")
             principal = authorization.authenticate(token)

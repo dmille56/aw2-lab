@@ -73,7 +73,10 @@ export function PostMatchSummary({
             return (
               <tr key={player.slot}>
                 <th scope="row">
-                  Player {slot} · {playerName(snapshot, slot)}
+                  Player {slot} ·{" "}
+                  {player.control === "computer"
+                    ? "Computer"
+                    : playerName(snapshot, slot)}
                   {slot === yourSlot ? " · You" : ""}
                 </th>
                 <td>{displayName(player.co_id)}</td>

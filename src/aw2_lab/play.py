@@ -146,16 +146,22 @@ def initial_funds_amount(value: str) -> int:
     return result
 
 
-def initial_funds_slots(value: str) -> tuple[PlayerSlot, ...]:
+def seat_slot_list(value: str, example: str) -> tuple[PlayerSlot, ...]:
     try:
         slots = tuple(PlayerSlot(item.strip()) for item in value.split(",") if item.strip())
     except ValueError:
-        raise argparse.ArgumentTypeError(
-            "use a comma-separated list such as slot_1,slot_3"
-        ) from None
+        raise argparse.ArgumentTypeError(f"use a comma-separated list such as {example}") from None
     if not slots or len(set(slots)) != len(slots):
         raise argparse.ArgumentTypeError("list each slot at most once")
     return slots
+
+
+def initial_funds_slots(value: str) -> tuple[PlayerSlot, ...]:
+    return seat_slot_list(value, "slot_1,slot_3")
+
+
+def computer_seat_slots(value: str) -> tuple[PlayerSlot, ...]:
+    return seat_slot_list(value, "slot_2,slot_3")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -172,6 +178,16 @@ def parser() -> argparse.ArgumentParser:
         help="catalog map identifier; three- and four-player maps use that many CO slots",
     )
     result.add_argument("--human-slot", type=int, choices=(1, 2, 3, 4), default=1)
+    result.add_argument(
+        "--computer-slots",
+        type=computer_seat_slots,
+        default=None,
+        metavar="SLOTS",
+        help=(
+            "comma-separated native computer opponent seats (for example slot_2); "
+            "the built-in AW2 computer AI controls them and no client or model joins"
+        ),
+    )
     for slot, co in ((1, "andy"), (2, "max"), (3, "sami"), (4, "flak")):
         result.add_argument(f"--co-{slot}", choices=CO_ID_VALUES, default=co)
         result.add_argument(
@@ -312,12 +328,30 @@ def selected_slots(map_id: str) -> tuple[PlayerSlot, ...]:
     return slots_for(MAPS_BY_ID[map_id].player_count)
 
 
-def ai_slots(mode: str, human_slot: int, player_count: int = 2) -> tuple[PlayerSlot, ...]:
+def ai_slots(
+    mode: str, human_slot: int, player_count: int = 2, computer_slots: tuple[PlayerSlot, ...] = ()
+) -> tuple[PlayerSlot, ...]:
+    computer = set(computer_slots)
     return tuple(
         slot
         for index, slot in enumerate(slots_for(player_count), 1)
-        if mode == "ai-vs-ai" or (mode == "ai-vs-player" and index != human_slot)
+        if slot not in computer
+        and (mode == "ai-vs-ai" or (mode == "ai-vs-player" and index != human_slot))
     )
+
+
+def computer_seat_configuration(args: argparse.Namespace) -> tuple[PlayerSlot, ...]:
+    """Validate the requested native computer seats against the selected map and mode."""
+    computer = tuple(getattr(args, "computer_slots", None) or ())
+    player_count = MAPS_BY_ID[args.map].player_count
+    if any(slot not in slots_for(player_count) for slot in computer):
+        raise PlayError(f"--computer-slots exceeds the {player_count}-slot map {args.map}")
+    if len(computer) == player_count:
+        raise PlayError("A match requires at least one human- or model-controlled seat")
+    # Only ai-vs-ai has no human seat; pvp and ai-vs-player keep theirs playable.
+    if args.mode != "ai-vs-ai" and PlayerSlot(f"slot_{args.human_slot}") in computer:
+        raise PlayError("The human seat cannot also be a native computer seat")
+    return computer
 
 
 def configuration(args: argparse.Namespace) -> MatchConfiguration:
@@ -326,11 +360,14 @@ def configuration(args: argparse.Namespace) -> MatchConfiguration:
         raise PlayError(
             f"--human-slot {args.human_slot} exceeds the {player_count}-slot map {args.map}"
         )
+    computer = computer_seat_configuration(args)
     data = VERIFIED_CONFIGURATION.model_dump(mode="json")
     data["map_id"] = args.map
     data["players"] = [player.model_dump(mode="json") for player in default_players(player_count)]
     for index in range(player_count):
         data["players"][index]["co_id"] = getattr(args, f"co_{index + 1}")
+    for slot in computer:
+        data["players"][int(slot.value[-1]) - 1]["control"] = "computer"
     data["rules"].update(
         fog=args.fog,
         weather=args.weather,
@@ -389,7 +426,10 @@ async def provision(
 ) -> tuple[UUID, dict[PlayerSlot, str]]:
     summary = await client.create_match(config)
     credentials = {}
-    for slot in selected_slots(config.map_id):
+    joinable = (
+        PlayerSlot(player.slot) for player in config.players if player.control == "external"
+    )
+    for slot in joinable:
         invitation, token = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         await client.invite(summary.match_id, slot, SecretStr(invitation))
         async with AsyncAW2Client(base_url, credential=token) as player:
@@ -857,7 +897,10 @@ async def run(
         else:
             config = config or configuration(args)
 
-        slots = ai_slots(args.mode, args.human_slot, len(config.players))
+        computer = tuple(
+            PlayerSlot(player.slot) for player in config.players if player.control == "computer"
+        )
+        slots = ai_slots(args.mode, args.human_slot, len(config.players), computer)
         executable = shutil.which(args.pi_bin) if slots else None
         models = {
             slot: model
@@ -1135,8 +1178,14 @@ async def _serve_run(
                 replace_private_file(root / "watch.token", launch.watch_token)
                 views["Watch (read only)"] = launch.browser_url(launch.watch_token)
             replace_private_file(root / "views.json", json.dumps(views, indent=2) + "\n")
+            computer_seats = ", ".join(
+                player.slot for player in config.players if player.control == "computer"
+            )
+            seats = f"{args.mode}, {config.map_id}" + (
+                f", computer seats: {computer_seats}" if computer_seats else ""
+            )
             print(
-                f"Match {match_id} ready: {args.mode}, {config.map_id}\nClient: {base_url}/client/\nPrivate launch links (one use, five minutes): {root / 'views.json'}\nPress Ctrl-C to stop owned processes; checkpoints are retained.",
+                f"Match {match_id} ready: {seats}\nClient: {base_url}/client/\nPrivate launch links (one use, five minutes): {root / 'views.json'}\nPress Ctrl-C to stop owned processes; checkpoints are retained.",
                 flush=True,
             )
             if not args.no_browser:

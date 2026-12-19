@@ -540,6 +540,36 @@ describe("React viewer", () => {
     ).toBeDisabled();
   });
 
+  it("shows unnamed native computer seats without an unknown-player label", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(JSON.stringify({ status: "ok", emulator: "synthetic" })),
+        ),
+    );
+    const mixed = structuredClone(snapshot);
+    mixed.summary.configuration.players[1].control = "computer";
+    // Computer seats never join, so they carry no display name.
+    const seat = mixed.summary.slots.find((entry) => entry.slot === "slot_2");
+    if (seat) seat.display_name = null;
+    render(<App />);
+    const file = new File([JSON.stringify(mixed)], "state.json", {
+      type: "application/json",
+    });
+    Object.defineProperty(file, "text", {
+      value: () => Promise.resolve(JSON.stringify(mixed)),
+    });
+    await userEvent.upload(screen.getByLabelText("Open snapshot"), file);
+    await waitFor(() =>
+      expect(screen.getByText("Snapshot · read only")).toBeVisible(),
+    );
+    // Both the player HUD and the players panel label the computer seat.
+    expect(screen.getAllByText("Player 2 · Computer")).toHaveLength(2);
+    expect(screen.queryByText(/Unknown player/)).toBeNull();
+  });
+
   it("shows the private run directory under match details when reported", async () => {
     vi.stubGlobal(
       "fetch",
@@ -578,6 +608,18 @@ describe("React viewer", () => {
     rerender(<PostMatchSummary snapshot={finished} yourSlot={1} />);
     expect(screen.getByText("Run directory")).toBeVisible();
     expect(screen.getByText("/tmp/aw2-run")).toBeVisible();
+  });
+
+  it("marks native computer seats in the post-match summary", () => {
+    const mixed = structuredClone(snapshot);
+    mixed.summary.configuration.players[1].control = "computer";
+    // Computer seats never join, so they carry no display name.
+    const seat = mixed.summary.slots.find((entry) => entry.slot === "slot_2");
+    if (seat) seat.display_name = null;
+    render(<PostMatchSummary snapshot={mixed} yourSlot={1} />);
+    expect(screen.getByText("Player 2 · Computer")).toBeVisible();
+    expect(screen.getByText("Player 1 · one · You")).toBeVisible();
+    expect(screen.queryByText(/Unknown player/)).toBeNull();
   });
 
   it("shows AI inference costs in the post-match summary", () => {
@@ -791,6 +833,15 @@ it("shows game-style funds and charge with honest unknown threshold fallback", (
   expect(screen.getByText("Power ready")).toBeVisible();
   expect(screen.getByText(/Charge threshold unavailable/)).toBeVisible();
   expect(screen.getAllByText("FUNDS")).toHaveLength(2);
+});
+
+it("marks native computer seats in the player HUD", () => {
+  const state = structuredClone(battle);
+  render(
+    <PlayerHud battle={state} yourSlot={1} computerSeats={new Set([2])} />,
+  );
+  expect(screen.getByText("Player 2 · Computer")).toBeVisible();
+  expect(screen.getByText("Player 1 · You")).toBeVisible();
 });
 
 it("shows a two-passenger cargo badge and accessible count on a loaded Lander", () => {

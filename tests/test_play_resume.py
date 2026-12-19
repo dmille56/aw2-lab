@@ -116,6 +116,55 @@ def test_resume_keeps_a_recorded_standard_profile(saved_match, tmp_path):
 
 
 @pytest.mark.anyio
+async def test_resume_keeps_native_computer_seats_without_credentials(
+    saved_match, tmp_path, monkeypatch
+):
+    metadata, store, manifest, state = saved_match
+    configuration = manifest.match.configuration.model_copy(
+        update={"computer_slots": (PlayerSlot.SLOT_2,)}
+    )
+    computer_manifest = manifest.model_copy(
+        update={
+            "checkpoint_id": uuid4(),
+            "match": manifest.match.model_copy(update={"configuration": configuration}),
+        }
+    )
+    store.save(computer_manifest, state)
+    store.commit(computer_manifest.checkpoint_id)
+    # A native computer seat never joins, so it has no private credential file.
+    (tmp_path / "slot_2.token").unlink()
+    replace_private_file(
+        tmp_path / "match.json",
+        metadata.model_copy(
+            update={
+                "mode": "pvp",
+                "host_settings": HostSettings(
+                    human_slot=1,
+                    models={},
+                    thinking="medium",
+                    ai_mcp_profile="compact",
+                    ai_turn_timeout=600.0,
+                    ai_turn_attempts=3,
+                ),
+            }
+        ).model_dump_json(),
+    )
+    run = load_play_run(tmp_path)
+    assert run.credentials == {PlayerSlot.SLOT_1: token("p").get_secret_value()}
+
+    monkeypatch.setattr(play, "validate_runtime", lambda args: None)
+    serve = AsyncMock()
+    monkeypatch.setattr(play, "_serve_run", serve)
+    args = play.resume_parser().parse_args([str(tmp_path), "--no-browser"])
+    await play.run(args, stop=asyncio.Event())
+    _options, _path, config, resumed, models, executable, _ = serve.await_args.args
+    assert [player.control for player in config.players] == ["external", "computer"]
+    assert resumed.credentials == {PlayerSlot.SLOT_1: token("p").get_secret_value()}
+    # The computer seat needs no model host or client credential on resume.
+    assert models == {} and executable is None
+
+
+@pytest.mark.anyio
 async def test_resume_uses_launcher_default_when_legacy_settings_have_no_thinking(
     saved_match, tmp_path, monkeypatch
 ):

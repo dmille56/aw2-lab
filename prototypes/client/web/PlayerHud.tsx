@@ -16,11 +16,13 @@ export function PlayerHud({
   battle,
   yourSlot,
   stats,
+  computerSeats,
   fogRestricted = battle.fog_enabled.value !== false,
 }: {
   battle: BattleState;
   yourSlot: number | null;
   stats?: PlayerStats[] | null;
+  computerSeats?: Set<number>;
   fogRestricted?: boolean;
 }) {
   const pack = useSpritePack(true);
@@ -46,6 +48,7 @@ export function PlayerHud({
             <strong className="hud-player-name">
               Player {player.slot}
               {player.slot === yourSlot ? " · You" : ""}
+              {computerSeats?.has(player.slot) ? " · Computer" : ""}
             </strong>
             <div className="hud-co" aria-label={`Commanding officer: ${name}`}>
               <span className="co-emblem" aria-hidden="true">

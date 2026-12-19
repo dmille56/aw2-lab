@@ -385,10 +385,22 @@ after the accepted scope was complete and is recorded in the
       intermediate observations, or invalidate identities whose continuity
       cannot be established, in =src/aw2_lab/unit_identity.py=.
 
-*** TODO Allow native computer opponents in =aw2-lab play=
-    - [ ] Allow humans and external AI models to select a native computer
+*** DONE Allow native computer opponents in =aw2-lab play=
+    - [X] Allow humans and external AI models to select a native computer
       opponent, and show the computer-controlled seat in match views.
-    - [ ] Verify both human-versus-computer and model-versus-computer play.
+    - [X] Verify both human-versus-computer and model-versus-computer play.
+
+    Computer-controlled seats resolve their turns inside mGBA without a join
+    credential, client view, or model host. =aw2-lab play= accepts
+    =--computer-slots= for =pvp=, =ai-vs-player=, and =ai-vs-ai=; at least one
+    external seat must remain, the =ai-vs-player= human seat can never be a
+    computer, and resumes keep the recorded configuration. The client marks
+    computer seats in the player HUD, players panel, turn summary, and
+    post-match summary. Verified in live mGBA
+    (=tests/test_play_computer_opponent_live_acceptance.py=): a human seat
+    ended two turns on =bean_island= against a computer seat, and a scripted
+    model host played one seat against a computer seat; both games reached
+    day 3 with the computer seat resolving inside mGBA.
 
 *** TODO Allow the native computer AI to enter tournaments
     - [ ] Treat the computer AI as a selectable competitor with recorded

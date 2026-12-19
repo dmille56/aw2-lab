@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   coName,
+  computerSlots,
   fitTileSize,
   humanSlot,
   perspective,
@@ -27,6 +28,12 @@ it("keeps names and unknown numeric identities explicit", () => {
   expect(terrainLabel(999, "Terrain 999")).toBe("T999");
   expect(unitLabel(1, "Infantry")).toBe("INF");
   expect(unitLabel(999, "Unit 999")).toBe("U999");
+});
+it("lists computer-controlled seats from the match configuration", () => {
+  expect(computerSlots(state).size).toBe(0);
+  const mixed = structuredClone(state);
+  mixed.summary.configuration.players[1].control = "computer";
+  expect(computerSlots(mixed)).toEqual(new Set([2]));
 });
 it("never infers a human slot from turn, snapshot, or operator role", () => {
   expect(humanSlot(null)).toBeNull();

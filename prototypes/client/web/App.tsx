@@ -19,6 +19,7 @@ import { PostMatchSummary } from "./PostMatchSummary";
 import {
   CAPTURE_POINTS_REQUIRED,
   coName,
+  computerSlots,
   humanSlot,
   ownMatchStats,
   perspective,
@@ -171,6 +172,7 @@ export function App() {
   });
   const finished = snapshot?.summary.lifecycle === "finished";
   const yourSlot = humanSlot(view.identity);
+  const computerSeats = snapshot ? computerSlots(snapshot) : new Set<number>();
   const fogRestricted =
     snapshot?.summary.configuration.rules.fog !== false ||
     battle?.fog_enabled.value !== false;
@@ -532,7 +534,11 @@ export function App() {
               </h2>
               {battle && (
                 <p className="turn-summary" aria-label="Current turn">
-                  Day {battle.day} · {owner(battle.active_player_slot)}’s turn
+                  Day {battle.day} · {owner(battle.active_player_slot)}
+                  {computerSeats.has(battle.active_player_slot)
+                    ? " (computer)"
+                    : ""}
+                  ’s turn
                   {battle.active_player_slot === humanSlot(view.identity)
                     ? " · Your turn"
                     : ""}
@@ -548,6 +554,7 @@ export function App() {
                 <PlayerHud
                   battle={battle}
                   yourSlot={yourSlot}
+                  computerSeats={computerSeats}
                   stats={
                     fogRestricted
                       ? ownStats
@@ -625,7 +632,9 @@ export function App() {
                     >
                       <strong>
                         {owner(player.slot)} ·{" "}
-                        {snapshot && playerName(snapshot, player.slot)}
+                        {computerSeats.has(player.slot)
+                          ? "Computer"
+                          : snapshot && playerName(snapshot, player.slot)}
                         {player.slot === humanSlot(view.identity)
                           ? " · You"
                           : ""}

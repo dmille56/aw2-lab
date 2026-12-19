@@ -39,6 +39,69 @@ def test_mode_assignments(mode, human, expected):
     assert play.ai_slots(mode, human) == expected
 
 
+@pytest.mark.parametrize(
+    ("mode", "computer", "expected"),
+    [
+        ("ai-vs-ai", (PlayerSlot.SLOT_2,), (PlayerSlot.SLOT_1,)),
+        ("ai-vs-player", (PlayerSlot.SLOT_2,), ()),
+        ("pvp", (PlayerSlot.SLOT_2,), ()),
+    ],
+)
+def test_computer_seats_are_never_model_hosts(mode, computer, expected):
+    assert play.ai_slots(mode, 1, 2, computer) == expected
+
+
+def test_computer_slots_select_native_opponents():
+    config = play.configuration(play.parser().parse_args(["pvp", "--computer-slots", "slot_2"]))
+    assert [player.control for player in config.players] == ["external", "computer"]
+
+
+def test_ai_vs_ai_can_computer_the_default_first_seat():
+    # ai-vs-ai has no human seat, so any valid seat can be the computer opponent.
+    args = play.parser().parse_args(["ai-vs-ai", "--computer-slots", "slot_1"])
+    config = play.configuration(args)
+    assert [player.control for player in config.players] == ["computer", "external"]
+    computer = tuple(player.slot for player in config.players if player.control == "computer")
+    assert play.ai_slots("ai-vs-ai", args.human_slot, len(config.players), computer) == (
+        PlayerSlot.SLOT_2,
+    )
+
+
+def test_computer_slots_work_on_four_player_maps():
+    args = play.parser().parse_args(
+        ["pvp", "--map", "pipe_maze", "--computer-slots", "slot_2,slot_4"]
+    )
+    config = play.configuration(args)
+    assert [player.control for player in config.players] == [
+        "external",
+        "computer",
+        "external",
+        "computer",
+    ]
+    computer = tuple(player.slot for player in config.players if player.control == "computer")
+    assert play.ai_slots("ai-vs-ai", 1, len(config.players), computer) == (
+        PlayerSlot.SLOT_1,
+        PlayerSlot.SLOT_3,
+    )
+
+
+def test_computer_slot_selection_rejects_conflicting_combinations():
+    for flags in (["pvp", "--computer-slots", ""], ["pvp", "--computer-slots", "slot_1,slot_1"]):
+        with pytest.raises(SystemExit):
+            play.parser().parse_args(flags)
+    with pytest.raises(play.PlayError, match="exceeds the 2-slot map"):
+        play.configuration(play.parser().parse_args(["pvp", "--computer-slots", "slot_3"]))
+    with pytest.raises(play.PlayError, match="at least one"):
+        play.configuration(play.parser().parse_args(["pvp", "--computer-slots", "slot_1,slot_2"]))
+    # pvp and ai-vs-player keep a human seat; ai-vs-ai has none.
+    for flags in (
+        ["pvp", "--computer-slots", "slot_1"],
+        ["ai-vs-player", "--computer-slots", "slot_1"],
+    ):
+        with pytest.raises(play.PlayError, match="human seat"):
+            play.configuration(play.parser().parse_args(flags))
+
+
 def test_ai_log_is_opt_in():
     parser = play.parser()
     assert parser.parse_args(["ai-vs-ai"]).ai_log is None
@@ -511,6 +574,81 @@ async def test_provision_uses_distinct_join_credentials_and_follows_start_receip
     assert all(token != invitation for _, token, invitation in joined)
     operator.start.assert_awaited_once_with(mid, 2)
     operator.wait_for_command.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_provision_joins_only_external_seats(monkeypatch):
+    config = play.configuration(play.parser().parse_args(["pvp", "--computer-slots", "slot_2"]))
+    mid = uuid4()
+    summary = SimpleNamespace(match_id=mid, revision=0)
+    joined = []
+
+    class Player:
+        def __init__(self, base_url, credential):
+            self.token = credential
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def join(self, match_id, slot, invitation, name):
+            joined.append(slot)
+            summary.revision += 1
+            return SimpleNamespace(match=summary)
+
+    monkeypatch.setattr(play, "AsyncAW2Client", Player)
+    operator = SimpleNamespace(
+        create_match=AsyncMock(return_value=summary),
+        invite=AsyncMock(),
+        start=AsyncMock(return_value=SimpleNamespace(command_id=uuid4())),
+        wait_for_command=AsyncMock(return_value=SimpleNamespace(status=CommandStatus.COMPLETED)),
+    )
+    match_id, credentials = await play.provision(operator, config, "http://test")
+    assert match_id == mid
+    # The native computer seat is never invited or joined; its turn resolves in mGBA.
+    assert joined == [PlayerSlot.SLOT_1]
+    assert list(credentials) == [PlayerSlot.SLOT_1]
+    operator.invite.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_run_keeps_native_computer_seats_out_of_model_hosts(tmp_path, monkeypatch):
+    rom, assets = tmp_path / "rom.gba", tmp_path / "assets"
+    rom.touch()
+    assets.mkdir()
+    (assets / "index.html").write_text('<meta name="aw2-local-launch" content="1">')
+    monkeypatch.setattr(play.shutil, "which", lambda executable: "/nix/store/pi")
+    serve = AsyncMock()
+    monkeypatch.setattr(play, "_serve_run", serve)
+    args = play.parser().parse_args(
+        [
+            "ai-vs-ai",
+            "--map",
+            "pipe_maze",
+            "--computer-slots",
+            "slot_2,slot_4",
+            "--model",
+            "provider/test",
+            "--rom",
+            str(rom),
+            "--client-dist",
+            str(assets),
+            "--run-dir",
+            str(tmp_path / "run"),
+        ]
+    )
+    await play.run(args, stop=asyncio.Event())
+    _options, _root, config, _resumed, models, executable, _ = serve.await_args.args
+    assert [player.control for player in config.players] == [
+        "external",
+        "computer",
+        "external",
+        "computer",
+    ]
+    assert models == {PlayerSlot.SLOT_1: "provider/test", PlayerSlot.SLOT_3: "provider/test"}
+    assert executable == "/nix/store/pi"
 
 
 @pytest.mark.anyio
